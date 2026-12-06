@@ -9,6 +9,7 @@ import type {
   ProviderVerification,
   PublicSettings,
   ThemeMode,
+  TranscriptAnswerStyle,
   UiLang,
 } from '../../shared/protocol';
 import {
@@ -141,6 +142,7 @@ export function SettingsPanel({
   const [baseUrl, setBaseUrl] = useState(settings.llm.baseUrl);
   const [model, setModel] = useState(settings.llm.model);
   const [answerLang, setAnswerLang] = useState<AnswerLang>(settings.llm.answerLang);
+  const [transcriptAnswerStyle, setTranscriptAnswerStyle] = useState(settings.llm.transcriptAnswerStyle);
   const [language, setLanguage] = useState<AsrLanguage>(settings.asr.language);
   const [hotkey, setHotkey] = useState(settings.ui.hotkeyToggle);
   const [visionBaseUrl, setVisionBaseUrl] = useState(settings.vision.baseUrl ?? '');
@@ -270,6 +272,7 @@ export function SettingsPanel({
           baseUrl: baseUrl.trim(),
           model: model.trim(),
           answerLang,
+          transcriptAnswerStyle,
           providerId: providerIdForEndpoint(baseUrl.trim(), model.trim(), 'text-llm'),
           ...(llmApiKey !== undefined ? { apiKey: llmApiKey } : {}),
         },
@@ -623,6 +626,13 @@ export function SettingsPanel({
         </select>
       </div>
 
+      <div className="settings-row">
+        <label htmlFor="transcript-answer-style">{t.settings.transcriptAnswerStyleLabel}</label>
+        <select id="transcript-answer-style" value={transcriptAnswerStyle} onChange={(e) => setTranscriptAnswerStyle(e.target.value as TranscriptAnswerStyle)}>
+          <option value="standard">{t.settings.transcriptAnswerStyleStandard}</option>
+          <option value="brief">{t.settings.transcriptAnswerStyleBrief}</option>
+        </select>
+      </div>
       <div className="settings-row">
         <label>{t.settings.uiLang}</label>
         <select value={uiLang} onChange={(e) => setUiLang(e.target.value as UiLang)}>

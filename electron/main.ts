@@ -709,7 +709,7 @@ function bootstrap(): void {
     function stablePrefixFor(resume?: string, jd?: string): string {
       const hasMaterial = !!(resume || jd);
       const effResume = resume || (hasMaterial ? '' : knowledge.text);
-      return buildStablePrefix(effResume, jd ?? '', settings.data.llm.answerLang);
+      return buildStablePrefix(effResume, jd ?? '', settings.data.llm.answerLang, settings.data.llm.transcriptAnswerStyle);
     }
 
     async function doPrewarm(prefix: string, reason: string): Promise<void> {
@@ -781,10 +781,12 @@ function bootstrap(): void {
     ipcMain.handle(IPC.asrReplay, () => ({ ready: asr.lastReady, status: asr.lastStatus }));
     ipcMain.handle(IPC.settingsSet, (_e, patch: SettingsPatch) => {
       const ragBefore = { ...settings.data.rag };
+      const styleBefore = settings.data.llm.transcriptAnswerStyle;
       if (patch.rag?.rootPath !== undefined) {
         patch = { ...patch, rag: { ...patch.rag, rootPath: validatedRagRoot(patch.rag.rootPath) } };
       }
       settings.applyPatch(patch);
+      if (settings.data.llm.transcriptAnswerStyle !== styleBefore) lastPrefix = null;
       if (patch.ui?.hotkeyToggle !== undefined || patch.ui?.hotkeyShot !== undefined) {
         registerHotkeys();
       }
@@ -1143,6 +1145,7 @@ function bootstrap(): void {
           freeQuestion: payload.freeQuestion,
           recentTranscript: payload.recentTranscript,
           answerLang: payload.answerLang ?? settings.data.llm.answerLang,
+          transcriptAnswerStyle: settings.data.llm.transcriptAnswerStyle,
           history: payload.history,
           resume: isTranslate ? undefined : payload.resume,
           jd: isTranslate ? undefined : payload.jd,
@@ -1162,7 +1165,9 @@ function bootstrap(): void {
 
         // a real answer request refreshes the provider-side prefix cache itself
         if (!isTranslate && !useVision && payload.mode !== 'free') {
-          lastPrefix = stablePrefixFor(payload.resume || payload.background, payload.jd);
+          // Keep warming the exact prefix sent, including per-request language overrides.
+          const prefix = messages[0]?.content;
+          lastPrefix = typeof prefix === 'string' ? prefix : null;
           lastPrefixActivity = Date.now();
         }
 

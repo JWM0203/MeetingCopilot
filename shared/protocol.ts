@@ -22,6 +22,8 @@ export interface ContentProtectionResult {
 
 export type AsrLanguage = 'auto' | 'chinese' | 'english';
 export type AnswerLang = 'chinese' | 'english';
+/** Format for answers triggered by speech, regardless of text or Vision provider. */
+export type TranscriptAnswerStyle = 'standard' | 'brief';
 /** who is speaking: the other party (system audio) vs the user (microphone) */
 export type Speaker = 'them' | 'me';
 /** answer-body font size (right pane only) */
@@ -166,6 +168,7 @@ export interface SettingsFile {
     model: string;
     /** reply language for AI answers (R: 模式选择); default chinese */
     answerLang: AnswerLang;
+    transcriptAnswerStyle: TranscriptAnswerStyle;
     /** answer with the vision/multimodal provider instead of the text model */
     answerWithVision?: boolean;
     /** encrypted-at-rest (safeStorage, base64); never exposed raw to renderer */
@@ -268,6 +271,7 @@ export interface PublicSettings {
     baseUrl: string;
     model: string;
     answerLang: AnswerLang;
+    transcriptAnswerStyle: TranscriptAnswerStyle;
     answerWithVision: boolean;
     apiKeySet: boolean;
     providerId?: ProviderId;
@@ -333,6 +337,7 @@ export interface SettingsPatch {
     baseUrl?: string;
     model?: string;
     answerLang?: AnswerLang;
+    transcriptAnswerStyle?: TranscriptAnswerStyle;
     answerWithVision?: boolean;
     apiKey?: string;
     providerId?: ProviderId;
