@@ -126,6 +126,10 @@ You can reopen the wizard any time from *⚙ Settings → Run the setup wizard a
 
 ![bilingual answer](docs/bilingual.png)
 
+### Shorter transcript answers (next release)
+
+In **Settings → Transcript answer style**, choose **Brief** for a direct answer in one or two sentences. **Standard** remains the default. This changes the prompt for manual and continuous answers from the transcript (with either answer provider), not free ask, translation, or screenshot questions. The requested length is a guideline, not a hard limit.
+
 ## ASR Backends
 
 | Backend | Latency | Cost | Privacy | Notes |
