@@ -22,6 +22,7 @@
     "verify": "npm run typecheck && npm test && npm run build",
     "verify:patched": "node tools/verify-patched.mjs",
     "dist:dir": "npm run build && npm run verify:patched && electron-builder --dir",
+    "dist:mac": "npm run build && npm run verify:patched && electron-builder --mac dmg --arm64 --publish never",
     "dist:win": "npm run build && npm run verify:patched && electron-builder --win nsis portable --publish never",
     "harness": "node tools/asr-harness.mjs",
     "smoke:llm": "vite-node tools/llm-smoke.ts",
