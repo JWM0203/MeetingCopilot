@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## 0.2.0-beta.3 — Unreleased / 未发布
+
+- When an active audio track ends unexpectedly, MeetingCopilot clears that source’s active state and displays a prompt to restart it manually. It does not automatically reopen the microphone. Temporary mute is not treated as a disconnect.
+- 采集音轨意外结束时，应用会更新对应音源的采集状态并提示手动重开，不会自动开启麦克风。临时静音不会被误报为断开。
+
 ## 0.2.0-beta.2 — 2026-11-02
 
 [Published prerelease / 已发布预发布版本](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2). Unsigned Windows x64 installer and portable builds with SHA256 checksums; no macOS installer. / 提供未签名的 Windows x64 安装版、免安装版及 SHA256 校验文件；不提供 macOS 安装包。

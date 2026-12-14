@@ -113,9 +113,17 @@ export function App() {
   const tRef = useRef<Dict>(t);
   tRef.current = t;
 
-  if (!loopbackRef.current) loopbackRef.current = new LoopbackCapture();
-  if (!themInputRef.current) themInputRef.current = new MicCapture();
-  if (!micRef.current) micRef.current = new MicCapture();
+  const onMeetingAudioEnded = () => {
+    window.mc.captureStopped(true);
+    setCapturing(false);
+    setAsr((s) => setError(s, 'capture', tRef.current.app.captureTrackEnded));
+  };
+  if (!loopbackRef.current) loopbackRef.current = new LoopbackCapture(onMeetingAudioEnded);
+  if (!themInputRef.current) themInputRef.current = new MicCapture(onMeetingAudioEnded);
+  if (!micRef.current) micRef.current = new MicCapture(() => {
+    setMicActive(false);
+    setAsr((s) => setError(s, 'mic', tRef.current.app.micTrackEnded));
+  });
   settingsRef.current = settings;
   sessionsRef.current = sessions;
   currentIdRef.current = currentId;

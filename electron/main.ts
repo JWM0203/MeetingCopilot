@@ -764,7 +764,7 @@ function bootstrap(): void {
         }, 60_000);
       }
     });
-    ipcMain.on(IPC.captureStopped, () => {
+    ipcMain.on(IPC.captureStopped, (_event, meetingOnly?: boolean) => {
       console.log('[main] capture stopped');
       lastCaptureStoppedAt = new Date().toISOString();
       capturing = false;
@@ -773,7 +773,7 @@ function bootstrap(): void {
         clearInterval(keepWarmTimer);
         keepWarmTimer = null;
       }
-      asr.flush();
+      asr.flush(meetingOnly === true ? 'them' : undefined);
     });
     ipcMain.handle(IPC.settingsGet, () => publicSettings());
     // pull-based replay: renderer asks after subscribing, so instant-ready
