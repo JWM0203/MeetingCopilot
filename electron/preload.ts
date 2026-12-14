@@ -42,7 +42,7 @@ export interface McApi {
   setStealth(on: boolean): Promise<PublicSettings>;
   sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me'): void;
   captureStarted(): void;
-  captureStopped(): void;
+  captureStopped(meetingOnly?: boolean): void;
   translate(text: string): Promise<string>;
   onAsrEvent(cb: (ev: AsrEvent) => void): () => void;
   /** pull the last ready/status events (call AFTER onAsrEvent subscription) */
@@ -117,7 +117,7 @@ const api: McApi = {
   setStealth: (on) => ipcRenderer.invoke(IPC.stealthSet, on),
   sendPcm: (buf, captureTs, channel) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel),
   captureStarted: () => ipcRenderer.send(IPC.captureStarted),
-  captureStopped: () => ipcRenderer.send(IPC.captureStopped),
+  captureStopped: (meetingOnly) => ipcRenderer.send(IPC.captureStopped, meetingOnly),
   translate: (text) => ipcRenderer.invoke(IPC.translateText, text),
   onAsrEvent: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, ev: AsrEvent) => cb(ev);

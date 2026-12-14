@@ -6,6 +6,10 @@ export class PcmCapture {
   private pending: Promise<void> | null = null;
   private generation = 0;
 
+  private detachEnded: (() => void) | null = null;
+
+  constructor(private readonly onEnded?: () => void) {}
+
   get running(): boolean { return this.ctx !== null; }
 
   protected startStream(
@@ -27,6 +31,9 @@ export class PcmCapture {
         check();
         for (const track of stream.getVideoTracks()) track.stop();
         if (!stream.getAudioTracks().length) throw new Error('capture stream has no audio track');
+        const audio = stream.getAudioTracks();
+        const hasLiveAudio = () => audio.some((track) => track.readyState === 'live');
+        if (!hasLiveAudio()) throw new Error('Audio track ended during setup');
         ctx = new AudioContext({ sampleRate: 16000 });
         await ctx.audioWorklet.addModule('pcm-worklet.js');
         check();
@@ -42,6 +49,16 @@ export class PcmCapture {
         mute.connect(ctx.destination);
         if (ctx.state === 'suspended') await ctx.resume();
         check();
+        if (!hasLiveAudio()) throw new Error('Audio track ended during setup');
+        const ended = () => {
+          if (generation !== this.generation || hasLiveAudio()) return;
+          void this.stop().catch(() => undefined);
+          this.onEnded?.();
+        };
+        for (const track of audio) track.addEventListener('ended', ended);
+        this.detachEnded = () => {
+          for (const track of audio) track.removeEventListener('ended', ended);
+        };
         this.ctx = ctx;
         this.stream = stream;
         this.node = node;
@@ -64,6 +81,8 @@ export class PcmCapture {
     ++this.generation;
     // Do not wait for a browser permission prompt: invalidate its eventual result.
     this.pending = null;
+    this.detachEnded?.();
+    this.detachEnded = null;
     const ctx = this.ctx;
     this.ctx = null;
     this.node?.port.close();

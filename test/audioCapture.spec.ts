@@ -7,14 +7,22 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => { resolve = r; });
   return { promise, resolve };
 }
-let tracks: { stop: ReturnType<typeof vi.fn> }[];
+class FakeTrack extends EventTarget {
+  readyState: MediaStreamTrackState = 'live';
+  stop = vi.fn(() => { this.readyState = 'ended'; });
+  end() {
+    this.readyState = 'ended';
+    this.dispatchEvent(new Event('ended'));
+  }
+}
+let tracks: FakeTrack[];
 let stream: MediaStream;
 let acquire: ReturnType<typeof vi.fn>;
 let addModule: ReturnType<typeof vi.fn>;
 let close: ReturnType<typeof vi.fn>;
 let resume: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  tracks = [{ stop: vi.fn() }];
+  tracks = [new FakeTrack()];
   stream = { getTracks: () => tracks, getAudioTracks: () => tracks, getVideoTracks: () => [] } as unknown as MediaStream;
   acquire = vi.fn().mockResolvedValue(stream);
   addModule = vi.fn().mockResolvedValue(undefined);
@@ -32,9 +40,10 @@ afterEach(() => vi.unstubAllGlobals());
 for (const kind of ['mic', 'loopback'] as const) {
   describe(`${kind} transactional audio capture`, () => {
     const make = () => {
-      const cap = kind === 'mic' ? new MicCapture() : new LoopbackCapture();
+      const onEnded = vi.fn();
+      const cap = kind === 'mic' ? new MicCapture(onEnded) : new LoopbackCapture(onEnded);
       const start = () => cap instanceof MicCapture ? cap.start(undefined, vi.fn()) : cap.start(vi.fn());
-      return { cap, start };
+      return { cap, start, onEnded };
     };
     it('coalesces double start, resumes suspended audio and releases on stop', async () => {
       const { cap, start } = make();
@@ -54,6 +63,7 @@ for (const kind of ['mic', 'loopback'] as const) {
       expect(cap.running).toBe(false);
       expect(tracks[0].stop).toHaveBeenCalledTimes(1);
       expect(close).toHaveBeenCalledTimes(1);
+      tracks = [new FakeTrack()];
       await start();
       expect(cap.running).toBe(true);
       await cap.stop();
@@ -70,6 +80,42 @@ for (const kind of ['mic', 'loopback'] as const) {
       expect(tracks[0].stop).toHaveBeenCalledTimes(1);
       expect(addModule).not.toHaveBeenCalled();
     });
+    it('cleans up on external end and restarts only on request', async () => {
+      const { cap, start, onEnded } = make();
+      await start();
+      const old = tracks[0];
+      old.dispatchEvent(new Event('mute'));
+      expect(cap.running).toBe(true);
+      expect(onEnded).not.toHaveBeenCalled();
+      old.end();
+      expect(cap.running).toBe(false);
+      expect(onEnded).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(acquire).toHaveBeenCalledTimes(1);
+      tracks = [new FakeTrack()];
+      await start();
+      old.end();
+      expect(cap.running).toBe(true);
+      expect(onEnded).toHaveBeenCalledTimes(1);
+      expect(acquire).toHaveBeenCalledTimes(2);
+      await cap.stop();
+      tracks[0].end();
+      expect(onEnded).toHaveBeenCalledTimes(1);
+    });
+    it('rejects a track that ends during asynchronous setup', async () => {
+      const { cap, start, onEnded } = make();
+      const loaded = deferred<void>();
+      addModule.mockReturnValueOnce(loaded.promise);
+      const pending = start();
+      await Promise.resolve();
+      expect(addModule).toHaveBeenCalledTimes(1);
+      tracks[0].end();
+      loaded.resolve();
+      await expect(pending).rejects.toThrow('ended during setup');
+      expect(cap.running).toBe(false);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(onEnded).not.toHaveBeenCalled();
+    });
     it('rejects empty audio streams and releases all tracks', async () => {
       stream.getAudioTracks = () => [];
       const { cap, start } = make();
@@ -79,3 +125,27 @@ for (const kind of ['mic', 'loopback'] as const) {
     });
   });
 }
+
+it('does not stop a second capture when the first source ends', async () => {
+  const meetingTrack = new FakeTrack();
+  const micTrack = new FakeTrack();
+  const makeStream = (track: FakeTrack) => ({
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+    getVideoTracks: () => [],
+  });
+  acquire.mockResolvedValueOnce(makeStream(meetingTrack)).mockResolvedValueOnce(makeStream(micTrack));
+  const meetingEnded = vi.fn();
+  const micEnded = vi.fn();
+  const meeting = new LoopbackCapture(meetingEnded);
+  const mic = new MicCapture(micEnded);
+  await meeting.start(vi.fn());
+  await mic.start(undefined, vi.fn());
+  meetingTrack.end();
+  expect(meetingEnded).toHaveBeenCalledTimes(1);
+  expect(meeting.running).toBe(false);
+  expect(mic.running).toBe(true);
+  expect(micEnded).not.toHaveBeenCalled();
+  expect(micTrack.stop).not.toHaveBeenCalled();
+  await mic.stop();
+});

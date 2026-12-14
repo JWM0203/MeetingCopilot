@@ -351,18 +351,19 @@ listen((msg: WorkerInMessage) => {
     case 'config':
       if (msg.language) language = msg.language;
       break;
-    case 'flush':
+    case 'flush': {
+      const channels: Channel[] = msg.channel ? [msg.channel] : ['them', 'me'];
       if (engine && isStreamingEngine(engine)) {
-        vads.them.flush();
-        vads.me.flush();
-        closeStream('them');
-        closeStream('me');
-        post({ type: 'status', state: 'listening', queuedSegments: 0 });
+        for (const ch of channels) {
+          vads[ch].flush();
+          closeStream(ch);
+        }
+        if (!msg.channel) post({ type: 'status', state: 'listening', queuedSegments: 0 });
       } else {
-        handleVadEvents(vads.them.flush(), 'them');
-        handleVadEvents(vads.me.flush(), 'me');
+        for (const ch of channels) handleVadEvents(vads[ch].flush(), ch);
       }
       break;
+    }
     case 'shutdown':
       shuttingDown = true;
       queue = [];
