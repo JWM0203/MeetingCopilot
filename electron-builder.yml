@@ -106,3 +106,25 @@ linux:
   executableName: meeting-copilot
 mac:
   category: public.app-category.productivity
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  target:
+    - target: dmg
+      arch:
+        - arm64
+  # No Developer ID yet: '-' asks for an ad-hoc signature over the whole bundle.
+  # `null` skips signing, which leaves the Info.plist edits outside the seal and
+  # makes downloaded copies report "damaged". Gatekeeper still asks on first open.
+  identity: '-'
+  # Hardened runtime only matters for notarization. With an ad-hoc signature it
+  # would also need disable-library-validation and audio-input entitlements, or
+  # the app fails to load native modules and is refused the microphone.
+  hardenedRuntime: false
+  # Without these keys macOS silently denies getUserMedia in the packaged app
+  # (dev runs inherit the terminal's permission, so the gap only shows up here).
+  extendInfo:
+    NSMicrophoneUsageDescription: MeetingCopilot transcribes the selected audio input (microphone or a virtual device such as BlackHole).
+    NSAudioCaptureUsageDescription: MeetingCopilot transcribes the selected audio input.
+
+dmg:
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
