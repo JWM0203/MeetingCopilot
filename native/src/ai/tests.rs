@@ -98,6 +98,35 @@ fn sample() -> Session {
 }
 
 #[test]
+fn project_claims_require_evidence_in_manual_and_automatic_replies() {
+    let question = "What are the top three risks for our product launch next Friday?";
+    let mut session = Session::default();
+    session.segments.push(Segment {
+        text: question.into(),
+        ..Default::default()
+    });
+    for english in [false, true] {
+        let cfg = Config {
+            english,
+            brief: true,
+            ..Default::default()
+        };
+        for mode in ["segment", "continuous"] {
+            let msgs = prompts::messages(&cfg, &session, mode, question, None, "");
+            let system = msgs[0]["content"].as_str().unwrap();
+            assert!(system.contains("只陈述转录或所附资料明确给出的事实"));
+            assert!(system.contains("待核实的事项或条件"));
+            assert!(msgs.last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains(question));
+        }
+        let tr = prompts::messages(&cfg, &session, "translate", question, None, "");
+        assert_eq!(tr, prompts::translation(question, None));
+    }
+}
+
+#[test]
 fn history_memo_hints_and_clean_translation() {
     let s = sample();
     let cfg = Config::default();
