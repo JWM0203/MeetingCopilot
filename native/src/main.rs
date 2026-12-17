@@ -1,0 +1,93 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, RichText, Sense,
+    Stroke, Ui, ViewportCommand as Cmd,
+};
+use meeting_copilot_native::{ai, asr, data::*, platform};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+mod desk;
+mod paint;
+mod render;
+mod settings;
+mod showcase;
+use desk::{Desk, Menu, Page};
+use paint::*;
+
+fn launch() -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().collect();
+    let demo = args.iter().any(|a| a == "--demo");
+    // The native and Electron profiles are separate. Never have two writers
+    // replace sessions.json for the same native profile.
+    let _lock = if demo {
+        None
+    } else {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::create_dir_all(home())
+            .map_err(|_| "无法创建数据目录。Cannot create the data directory.")?;
+        Some(std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0)
+    .open(home().join("instance.lock"))
+    .map_err(|_|"无法独占数据目录，请先检查系统托盘中是否已有程序运行。Check the tray or profile permissions.")?)
+    };
+    let record = if demo {
+        args.windows(2)
+            .find(|a| a[0] == "--record")
+            .map(|a| showcase::Recording::new(std::path::PathBuf::from(&a[1])))
+    } else {
+        None
+    };
+    let (cfg, book) = if demo {
+        (Config::default(), Book::default())
+    } else {
+        (
+            Config::load()
+                .map_err(|_| "配置无法解密，已保留原数据。Cannot read the local settings.")?,
+            Book::load()
+                .map_err(|_| "会话文件无法读取，已保留原数据。Cannot read the sessions file.")?,
+        )
+    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("MeetingCopilot")
+        .with_inner_size([940., 560.])
+        .with_min_inner_size([640., 380.])
+        .with_decorations(false)
+        .with_taskbar(demo)
+        .with_transparent(true)
+        .with_resizable(true)
+        .with_drag_and_drop(false);
+    if !demo {
+        viewport = viewport.with_always_on_top()
+    }
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../resources/tray/tray@2x.png"))
+    {
+        viewport = viewport.with_icon(icon)
+    }
+    let opts = eframe::NativeOptions {
+        viewport,
+        centered: true,
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "MeetingCopilot",
+        opts,
+        Box::new(move |cc| {
+            fonts(&cc.egui_ctx);
+            Ok(Box::new(Desk::new(cc, cfg, book, demo, record)))
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
+fn main() {
+    if let Err(e) = launch() {
+        eprintln!("{e}");
+        if !std::env::args_os().any(|a| a == "--record") {
+            rfd::MessageDialog::new()
+                .set_title("MeetingCopilot")
+                .set_description(e)
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+        std::process::exit(1)
+    }
+}

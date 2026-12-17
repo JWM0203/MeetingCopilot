@@ -1,0 +1,81 @@
+"""A single faster-whisper instance shared by both native input channels.
+The parent sends one JSON line per utterance, using base64 PCM16 (16 kHz mono).
+Keep stdout protocol-only even if an inference dependency prints to stdout.
+"""
+import base64
+import json
+import os
+import sys
+
+output = sys.stdout
+sys.stdout = sys.stderr
+
+import ctranslate2
+import numpy as np
+from faster_whisper import WhisperModel
+
+CACHE = sys.argv[1]
+MODEL = os.environ.get("MC_WHISPER_MODEL") or "large-v3-turbo"
+
+
+def reply(payload):
+    print("MC_WHISPER " + json.dumps(payload, ensure_ascii=True), file=output, flush=True)
+
+
+def load(device):
+    params = dict(
+        device=device,
+        compute_type="float16" if device == "cuda" else "int8",
+        download_root=CACHE,
+    )
+    try:
+        # A populated cache should not require a Hub request at startup.
+        engine = WhisperModel(MODEL, local_files_only=True, **params)
+    except (OSError, ValueError):
+        if os.getenv("HF_HUB_OFFLINE", "").upper() in ("1", "TRUE", "YES", "ON"):
+            raise
+        engine = WhisperModel(MODEL, **params)
+    # CUDA binary incompatibilities sometimes surface only at first decode.
+    list(engine.transcribe(np.zeros(8000, np.float32), language="en", beam_size=1)[0])
+    return engine
+
+
+def decode(audio, lang):
+    parts, _ = model.transcribe(
+        audio,
+        language=lang,
+        beam_size=1,
+        condition_on_previous_text=False,
+        vad_filter=False,
+        without_timestamps=True,
+    )
+    return "".join(item.text for item in parts).strip()
+
+
+try:
+    device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
+    model = load(device)
+except Exception:
+    if globals().get("device") == "cpu":
+        raise
+    device = "cpu"
+    model = load(device)
+reply({"ready": device})
+
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+        pcm = base64.b64decode(request["audio"], validate=True)
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+        try:
+            text = decode(samples, request.get("language"))
+        except RuntimeError:
+            if device == "cpu":
+                raise
+            device = "cpu"
+            model = load(device)
+            text = decode(samples, request.get("language"))
+        reply({"text": text, "device": device})
+    except Exception:
+        # Do not return model paths, tokens or a transcript in diagnostics.
+        reply({"error": True})

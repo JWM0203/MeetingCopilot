@@ -1,0 +1,117 @@
+//! Blocking entry points for the desktop's existing background jobs.
+#[path = "ai/client.rs"]
+mod client;
+#[path = "ai/documents.rs"]
+mod documents;
+#[path = "ai/embed.rs"]
+mod embed;
+#[path = "ai/library.rs"]
+mod library;
+#[path = "ai/prompts.rs"]
+mod prompts;
+#[path = "ai/retrieval.rs"]
+mod retrieval;
+#[cfg(test)]
+#[path = "ai/tests.rs"]
+mod tests;
+
+use crate::data::{Config, Session};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use client::{check, complete, Kind};
+use prompts::message;
+use serde_json::json;
+use std::{sync::atomic::AtomicBool, time::Instant};
+
+pub use documents::import;
+pub use library::{disable, index, index_status};
+pub use prompts::likely_question;
+
+pub fn answer(
+    cfg: &Config,
+    s: &Session,
+    mode: &str,
+    q: &str,
+    image: Option<&str>,
+    cancel: &AtomicBool,
+    delta: impl FnMut(&str),
+) -> Result<(String, Vec<String>), String> {
+    check(cancel)?;
+    match (mode, image) {
+        ("vision", Some(url))
+            if ["data:image/png;base64,", "data:image/jpeg;base64,"]
+                .iter()
+                .any(|prefix| {
+                    url.strip_prefix(prefix)
+                        .is_some_and(|rest| !rest.is_empty())
+                }) => {}
+        ("segment" | "continuous" | "free" | "translate", None) => {}
+        _ => return Err("请求类型或截图无效 · Invalid mode or screenshot".into()),
+    }
+    let vision = mode == "vision" || (cfg.vision_mode && mode != "translate");
+    let (endpoint, kind) = if vision {
+        (&cfg.vision, Kind::Vision)
+    } else {
+        (&cfg.text, Kind::Answer)
+    };
+    let (context, sources) = library::retrieve(cfg, s, mode, q, cancel);
+    check(cancel)?;
+    let messages = prompts::messages(cfg, s, mode, q, image, &context);
+    let result = complete(endpoint, messages, kind, cancel, delta)?;
+    Ok((result, sources))
+}
+
+pub fn memo(cfg: &Config, old: &str, q: &str, a: &str) -> Result<String, String> {
+    let text = complete(
+        &cfg.text,
+        prompts::memo(old, q, a),
+        Kind::Memo,
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    Ok(prompts::clip(text.trim(), 1000).to_owned())
+}
+
+pub fn warm(cfg: &Config, s: &Session) {
+    if cfg.vision_mode || !cfg.text.ready() {
+        return;
+    }
+    let messages = vec![
+        message("system", &prompts::prefix(cfg, s)),
+        message("user", "ok"),
+    ];
+    let _ = complete(
+        &cfg.text,
+        messages,
+        Kind::Warm,
+        &AtomicBool::new(false),
+        |_| {},
+    );
+}
+
+pub fn probe(cfg: &Config, vision: bool) -> Result<String, String> {
+    let (endpoint, kind, sample) = if vision {
+        let png = STANDARD.encode(include_bytes!("../../resources/test-image.png"));
+        (
+            &cfg.vision,
+            Kind::VisionTest,
+            json!({"role":"user","content":[
+                {"type":"text","text":"Reply with one word: ok"},
+                {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}
+            ]}),
+        )
+    } else {
+        (&cfg.text, Kind::TextTest, message("user", "ping"))
+    };
+    let start = Instant::now();
+    complete(
+        endpoint,
+        vec![sample],
+        kind,
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    Ok(format!(
+        "连接成功 · Connected · {} ms",
+        start.elapsed().as_millis()
+    ))
+}
