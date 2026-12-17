@@ -17,9 +17,19 @@
 
 </div>
 
+## macOS 原生预览
+
+已在 Intel MacBook Pro 的 macOS 15.4 上构建和运行。预览版要求 macOS 14.2 或更高版本。窗口和会议功能使用 Rust，菜单栏、钥匙串和系统音频通过 Swift 调用 macOS。可选的本地模型仍需单独准备 Python 环境与模型文件。
+
+![Mac 原生版的双栏会议、音频设置、快捷键和英文回答](docs/macos/native/meeting.gif)
+
+动图使用程序内置的虚构会议。点眼睛图标或按 `Control + Option + B` 隐藏窗口，从菜单栏声波图标恢复。**共享时请只选需要展示的窗口。macOS 版无法保证在整屏共享或录屏时隐身。**
+
+[构建、两路收音与实测范围](docs/macos/native/README.zh-CN.md) · [English](docs/macos/native/README.md)
+
 ## Windows 原生预览
 
-这一版可以在 Windows x64 上单独构建和试用。**目前仍是本地预览，下载区保留已发布的 Electron 版本。** macOS 沿用现有实现。新旧版各用独立目录，可以并排保留。
+这一版可以在 Windows x64 上单独构建和试用。**目前仍是本地预览，下载区保留已发布的 Electron 版本。** 新旧版各用独立目录，可以并排保留。
 
 ![Windows 原生窗口从双栏转写切换到专注阅读、浅色主题及英文回答](docs/windows/native/meeting.gif)
 

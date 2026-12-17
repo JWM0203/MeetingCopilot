@@ -17,9 +17,19 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 </div>
 
+## Native macOS preview
+
+Built and run on an Intel MacBook Pro with macOS 15.4. The preview requires macOS 14.2 or later. Rust handles the meeting window and workflow. A Swift bridge connects to the menu bar, Keychain and Core Audio. Optional local models need a separate Python environment and model files.
+
+![Native Mac meeting view, audio settings, shortcuts and English replies](docs/macos/native/meeting.gif)
+
+The animation uses the fictional meeting built into the app. Click the eye icon or press `Control + Option + B` to hide the window. Restore it from the waveform in the menu bar. **Share only the intended window. The Mac client cannot guarantee invisibility in recordings or full desktop shares.**
+
+[Build, test and audio setup](docs/macos/native/README.md) · [中文](docs/macos/native/README.zh-CN.md)
+
 ## Native Windows preview
 
-The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release. The macOS client remains unchanged.
+The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release.
 
 ![The Rust desktop switches between transcription, focus mode, light theme and an English answer](docs/windows/native/meeting.gif)
 
