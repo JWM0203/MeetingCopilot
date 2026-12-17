@@ -17,6 +17,76 @@
 
 </div>
 
+## Windows 原生预览
+
+这一版可以在 Windows x64 上单独构建和试用。**目前仍是本地预览，下载区保留已发布的 Electron 版本。** macOS 沿用现有实现。新旧版各用独立目录，可以并排保留。
+
+![Windows 原生窗口从双栏转写切换到专注阅读、浅色主题及盾牌菜单](docs/windows/native/meeting.gif)
+
+动图来自 Rust 程序的离线演示，使用虚构对话、预设回答和程序绘制的背景。演示不会打开麦克风、加载真实会议、发起推理请求或启用录屏保护。也可以打开[首屏大图](docs/windows/native/meeting.png)，或将[网页交互原型](docs/prototypes/meeting-desk/index.html)保存到本地体验布局。
+
+[网页稿和原生版同尺寸对照](docs/windows/native/comparison.png) · [原版功能逐项核对与未完成项](docs/windows/native/PARITY.zh-CN.md) · [语音识别设置大图](docs/windows/native/speech.png)
+
+<details>
+<summary>快速配置、检测设备与恢复进度</summary>
+
+![快速配置中的方案、模型、音频与确认](docs/windows/native/setup.gif)
+
+首次打开按「方案 → 模型 → 音频 → 确认」设置。可以选百炼搭配 DeepSeek、MiMo、仅转写、本地转写或自定义。点「保存并稍后继续」后，下次启动回到当前步骤。也可以从「设置 → 其他」重开向导。
+
+在普通模式下，音频页的「本地检测」只看音量，不把声音传给识别服务。连接测试使用样例，云端服务商可能计费。保存后会记录每个服务最近的测试时间和成败。更改服务地址会清空该栏的旧密钥。MiMo 分段语音和文本使用同一官方地址时，可手动复制语音密钥到空白文本栏。
+
+</details>
+
+### 在一场会议里怎么用
+
+1. 打开齿轮，进入「模型」或「音频」选择语音识别方式。只做转写可以留空回答模型。保存后分别开启会议声音和麦克风。在录音中主动更换麦克风，保存后会尝试切换设备。断开、报错或切换识别服务后需要手动重开。
+2. 点左栏发言，或跨句拖选后提问。右栏先显示建议开头，切到「标准」可阅读后文。按 `F` 专注阅读，按 `T` 切换双语转写，按 `/` 追问。响应仍在生成时可以停止。
+3. 从输入框旁的加号导入简历、岗位说明，或发起截图提问。在「资料库」选择文件夹，按会议限定检索范围。会议名菜单可切换、重命名、导出、删除和撤销删除。
+4. **透明度与齿轮之间的盾牌**一直可见。勾表示系统读回保护已开，斜线表示已关，问号表示无法确认。点盾牌可看当前状态、修改下次启动的偏好。小圆点表示有待重启的改动。完整退出后重开才应用，隐藏再呼出不会应用改动。
+
+顶栏、设置和应用菜单都绘制在主窗内。使用 `Ctrl+B` 显隐与防止录屏是两个独立操作。系统文件框、输入法、托盘及会议软件可能有自己的窗口。共享敏感内容前，请先用无敏感信息的画面在接收端和录制回放里核对，尤其要检查鼠标悬停、下拉菜单和框选截图。
+
+<details>
+<summary>看透明度、深浅主题与专注模式</summary>
+
+![同一原生窗口中调整面板透明度和主题](docs/windows/native/appearance.gif)
+
+点[顶栏百分比](docs/windows/native/quick-appearance.png)即可拖动滑杆、选择通透（15%）、默认（55%）、清晰（80%）、实色（100%），或独立切换背景磨砂。文字保持原本的颜色。实色暂时停用磨砂，降低透明度后恢复原偏好。演示提供桌面、会议、文档三种背景，日常使用直接透出真实窗口，效果取决于 Windows 合成器。设置内还可调整主题、字号和界面语言。
+
+</details>
+
+### 云端和本地语音识别
+
+![模型与音频共用同一套 ASR 设置，依次显示四种模式和资料库](docs/windows/native/models.gif)
+
+| 识别方式 | 模型或服务 | 本机要求 |
+|---|---|---|
+| 本地实时 | Fun-ASR-Nano、中文 Paraformer 流式、实验性 MOSS-Transcribe-Diarize | 选择相应 Python 环境和模型权重。首次使用可能需要下载 |
+| 本地 Whisper | 默认 large-v3-turbo，支持用 `MC_WHISPER_MODEL` 指定已有目录 | 需要 faster-whisper 和 NumPy，尝试 CUDA，失败时可回退 CPU |
+| 云端流式 | 百炼 fun-asr-realtime、paraformer-realtime-v2 或兼容服务 | WebSocket 地址和独立密钥 |
+| 云端分段 | MiMo mimo-v2.5-asr 或兼容服务 | HTTPS 地址和独立密钥，发送语音片段 |
+
+原生窗口、WASAPI 采集、网络请求、会话、资料检索与窗口管理由 Rust 处理。云端方案无需 Python、Node.js、Electron 或 WebView。Python 只参与可选的本地推理。Whisper 改用 faster-whisper，原有 ONNX 缓存需要另行准备兼容权重。资料库内置关键词检索，可选本地 E5 向量模型。
+
+选择本地转写后，回答、翻译、摘要、预热、截图和资料引用仍可能把相关内容发往已配置的服务。测试连接也可能计费。新版本把密钥配置和检索索引用 Windows DPAPI 加密。会话、导入材料和摘要保存在本机明文 `sessions.json` 中，导出的 TXT 只包含会议名称、转写、译文和问答。
+
+### 试用、迁移与回退
+
+在 Windows x64 上准备 Rust 的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。在仓库根目录执行以下命令。
+
+```powershell
+cargo run --locked --manifest-path native/Cargo.toml -- --demo
+cargo test --locked --manifest-path native/Cargo.toml
+./native/build-windows.ps1 -PortableOnly
+```
+
+便携目录生成在 `release/native/<时间戳>/portable`。保留旁边的 `tools` 目录，运行 `MeetingCopilot.exe` 开始配置。构建安装版还需要 NSIS，去掉 `-PortableOnly` 即可。完整打包会生成 ZIP、安装程序和 SHA-256 校验文件，不会发布到远端。
+
+原生配置目录为 `%APPDATA%\MeetingCopilotNative`。从「设置 → 资料库 → 导入旧版会话副本」选择旧版的 `sessions.json`。密钥需重新填写，资料库目录和会议范围需重新选择。要回退，完整退出原生版后启动旧版即可。两边的新增会话不会自动同步。
+
+详见[原生版本结构与验收条件](native/ARCHITECTURE.zh-CN.md)和[本轮实测、依赖与待验收项](docs/windows/native/VALIDATION.md)。现阶段尚未通过真实会议共享、物理双路输入和所有线上模型的发布验收。
+
 ## 0.2.0-beta.2 — 2026 年 11 月 2 日发布
 
 - **新增：** 可选多文档 RAG 资料库、每会话资料范围（默认关闭）、会话删除撤销与 TXT 导出。

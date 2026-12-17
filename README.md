@@ -17,6 +17,76 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 </div>
 
+## Native Windows preview
+
+The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release. The macOS client remains unchanged.
+
+![The Rust desktop switches between transcription, focus mode, light theme and the shield menu](docs/windows/native/meeting.gif)
+
+These animations come from the Rust app's offline demo. It uses a fictional meeting, scripted answers and a rendered backdrop. It leaves the microphone, saved meetings, model services and screen capture protection off. See the [full-size window](docs/windows/native/meeting.png) or save the [interactive HTML prototype](docs/prototypes/meeting-desk/index.html) locally to explore the layout.
+
+[HTML and native side by side](docs/windows/native/comparison.png) · [Feature audit and open items in Chinese](docs/windows/native/PARITY.zh-CN.md) · [Full-size ASR controls](docs/windows/native/speech.png)
+
+<details>
+<summary>Set up providers, check audio and resume later</summary>
+
+![Native setup moves from plan to models, audio and review](docs/windows/native/setup.gif)
+
+On first launch choose a plan, configure models, check audio and review your choices. Start with Bailian plus DeepSeek, MiMo, transcription only, local speech or custom settings. **Save for later** resumes at the same step on the next launch. **Settings → More** lets you run setup again.
+
+In normal mode, **Test locally** only checks input levels. Connection tests use sample requests and cloud providers may charge for them. Save to retain each service's latest test time and outcome. Changing a service address clears its key field. When both MiMo slots use the official endpoint, you can explicitly copy the speech key into an empty text key field.
+
+</details>
+
+### During a meeting
+
+1. Open the gear and choose an ASR engine under **Models** or **Audio**. For transcription alone, leave the answer model blank. Save changes, then start system audio and the microphone independently. Saving a new microphone while recording attempts a device switch. Restart the affected input yourself after disconnection, a capture failure or a change of ASR route.
+2. Select an utterance or drag across lines to ask about a passage. The answer starts with a short lead. Choose **Full** for the rest. Press `F` to focus, `T` to translate or `/` to ask a follow-up. You can cancel a response during generation.
+3. Use the plus button to add a résumé or job description, or ask about a screen region. **Files** lets you select a library folder and narrow its scope for this meeting. Use the meeting menu to switch, rename, export, delete or undo deletion.
+4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click the shield to see the current state and change the next-launch preference. A small dot marks a pending change. Fully quit and reopen to apply it. Hiding and restoring the window leaves protection unchanged.
+
+The toolbar, settings and application menus share the main window. `Ctrl+B` controls visibility independently. File dialogs, input methods, tray elements and meeting software can use their own windows. Before sharing sensitive material, verify the receiver's view and a recorded replay with harmless content, including hover states, drop-downs and region selection.
+
+<details>
+<summary>Watch opacity and theme changes</summary>
+
+![Adjusting the panel opacity and theme in the native app](docs/windows/native/appearance.gif)
+
+[Click the percentage](docs/windows/native/quick-appearance.png) to adjust opacity, switch background blur or pick Clear (15%), Default (55%), Dense (80%) or Solid (100%). Text stays opaque. Solid suspends blur until the panel is translucent again. The three demo scenes simulate different backgrounds. Normal use shows your windows through the panel with blur where supported by Windows. Settings also include system theme, type size and UI language.
+
+</details>
+
+### Local and cloud speech recognition
+
+![The four ASR choices, shared Audio and Models settings and the library](docs/windows/native/models.gif)
+
+| Route | Model or provider | Requirements |
+|---|---|---|
+| Local realtime | Fun-ASR-Nano, streaming Chinese Paraformer, experimental MOSS-Transcribe-Diarize | Select a Python environment with the matching dependencies and weights. First use may download models |
+| Local Whisper | large-v3-turbo by default, or an existing directory via `MC_WHISPER_MODEL` | faster-whisper and NumPy, with CUDA and CPU fallback |
+| Cloud realtime | DashScope fun-asr-realtime, paraformer-realtime-v2 or compatible service | WebSocket endpoint and a dedicated key |
+| Cloud segments | MiMo mimo-v2.5-asr or compatible service | HTTPS endpoint and a dedicated key for audio segments |
+
+Rust handles the UI, WASAPI inputs, network requests, sessions, retrieval and Windows integration. Cloud use needs no Python, Electron, Node.js or WebView. Python is used for optional local inference. Whisper now uses faster-whisper and requires compatible weights in addition to any old ONNX cache. Keyword retrieval is built in, with optional local E5 embeddings.
+
+With local transcription selected, answers, translation, memory summaries, prompt warming, screenshots and retrieved excerpts can still send content to configured providers. Connection tests may incur charges. Windows DPAPI protects settings and the search index. The local `sessions.json` file contains readable transcripts, imported material and summaries. TXT export includes the meeting name, transcript, translations and Q&A.
+
+### Try it, import meetings or roll back
+
+Use Windows x64 with Rust's MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run these from the repository root.
+
+```powershell
+cargo run --locked --manifest-path native/Cargo.toml -- --demo
+cargo test --locked --manifest-path native/Cargo.toml
+./native/build-windows.ps1 -PortableOnly
+```
+
+Run `MeetingCopilot.exe` in `release/native/<timestamp>/portable` with its neighboring `tools` folder intact. To build the installer, install NSIS and omit `-PortableOnly`. The full build produces a ZIP, installer and SHA-256 file locally.
+
+The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
+
+See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Live meeting capture, physical dual-input behavior and production model integrations still require release validation.
+
 ## 0.2.0-beta.2 — released November 2, 2026
 
 - **Added:** optional multi-document RAG with per-session document scope (OFF by default), session-deletion undo and TXT export.

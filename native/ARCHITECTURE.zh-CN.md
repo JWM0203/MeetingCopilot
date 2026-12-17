@@ -2,7 +2,7 @@
 
 **建议的发布目标是 Rust 桌面端，按需加载本地推理环境。** 云端用户只需 Windows 应用和自行配置的服务。Windows 主程序不依赖 Electron、WebView、Node 或常驻的 Python 进程。本地 FunASR、Paraformer、MOSS 和 Whisper 需要相应的模型文件与推理运行库。macOS 暂时沿用现有 Electron 版本。
 
-这是设计和验收范围。通过的项目单独记录，表中目标不代表已经交付。
+这是设计和验收范围。当前进展见[逐项功能核对](../docs/windows/native/PARITY.zh-CN.md)、[本机验证记录](../docs/windows/native/VALIDATION.md)与[网页和原生窗口对照](../docs/windows/native/comparison.png)。表中目标需要分别验收。
 
 ## 结构变化
 
