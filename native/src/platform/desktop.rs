@@ -155,8 +155,11 @@ impl Desktop {
     }
 
     pub fn can_hide(&self) -> bool {
-        self.bindings.iter().any(|(_, action)| *action == "toggle")
-            || self.tray.as_ref().and_then(TrayIcon::rect).is_some()
+        self.bindings.iter().any(|(_, action)| *action == "toggle") || self.tray_available()
+    }
+
+    pub fn tray_available(&self) -> bool {
+        self.tray.as_ref().and_then(TrayIcon::rect).is_some()
     }
 
     pub fn poll(&mut self) -> Vec<String> {

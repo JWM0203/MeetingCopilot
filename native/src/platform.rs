@@ -59,6 +59,35 @@ pub fn protect(hwnd: isize, enabled: bool) -> Result<bool, String> {
         .ok_or_else(|| "无法确认窗口保护 · Window protection unconfirmed".into())
 }
 
+/// Keep the protected redirection surface alive. SW_HIDE followed by SW_SHOW
+/// can produce a black rectangle even with an affinity readback of 0x11.
+pub fn cloak(hwnd: isize, hidden: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, GetActiveWindow, SetActiveWindow,
+    };
+    let value = i32::from(hidden);
+    let hwnd = hwnd as HWND;
+    unsafe {
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK as u32,
+            std::ptr::from_ref(&value).cast(),
+            size_of_val(&value) as u32,
+        ) < 0
+        {
+            return false;
+        }
+        // A cloaked window can still have keyboard focus. The tray and
+        // hotkey use separate event windows and remain available.
+        EnableWindow(hwnd, i32::from(!hidden));
+        if hidden && GetActiveWindow() == hwnd {
+            SetActiveWindow(null_mut());
+        }
+    }
+    true
+}
+
 /// DPAPI, scoped to the signed-in user. Never substitute cleartext on failure.
 pub fn crypt(bytes: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {

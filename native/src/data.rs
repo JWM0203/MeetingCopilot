@@ -95,6 +95,9 @@ pub struct Config {
     #[serde(skip)]
     pub continuous: bool,
     pub setup: bool,
+    pub tray_notice_shown: bool,
+    pub upgrade_notice_shown: bool,
+    pub pre_wizard: bool,
     pub setup_step: usize,
     pub plan: String,
     pub verdicts: [Option<Verdict>; 6],
@@ -134,6 +137,9 @@ impl Default for Config {
             hud: true,
             continuous: false,
             setup: false,
+            tray_notice_shown: false,
+            upgrade_notice_shown: false,
+            pre_wizard: false,
             setup_step: 0,
             plan: String::new(),
             verdicts: [None; 6],
@@ -515,7 +521,11 @@ impl Config {
                 let plain = crate::platform::crypt(&cipher, false)?;
                 let raw: Value = serde_json::from_slice(&plain)?;
                 let legacy = raw.get("libraryEnabled").is_none();
+                let no_setup = raw.get("setup").is_none();
                 let mut c: Self = serde_json::from_value(raw)?;
+                if no_setup {
+                    c.pre_wizard = true;
+                }
                 if legacy {
                     c.library_enabled = !c.root.is_empty();
                 }

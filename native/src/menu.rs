@@ -399,6 +399,11 @@ impl Desk {
                             "完整退出并重启后生效。当前窗口状态未变。",
                             "Quit and reopen to apply. This window is unchanged.",
                         )
+                    } else if self.protected == Some(true) {
+                        t(
+                            "请只共享目标文档。直接共享此窗口可能露出下层内容。",
+                            "Share the intended document. Sharing this window can expose what is behind it.",
+                        )
                     } else {
                         t(
                             "共享前请从接收端核对效果。",

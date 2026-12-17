@@ -182,22 +182,48 @@ const REALTIME_PRESETS: &[(&str, &str, &str)] = &[
         "paraformer-realtime-v2",
     ),
 ];
-const SEGMENT_PRESETS: &[(&str, &str, &str)] =
-    &[("MiMo ASR", "https://api.xiaomimimo.com/v1", "mimo-v2.5-asr")];
+const SEGMENT_PRESETS: &[(&str, &str, &str)] = &[(
+    "MiMo ASR · Beta",
+    "https://api.xiaomimimo.com/v1",
+    "mimo-v2.5-asr",
+)];
+type Preset = (&'static str, &'static str, &'static str);
+fn preset(ep: &Endpoint, list: &[Preset]) -> Option<Preset> {
+    let base = ep.url.trim().trim_end_matches('/');
+    list.iter()
+        .copied()
+        .find(|(_, url, model)| base.eq_ignore_ascii_case(url) && ep.model == *model)
+}
+
+pub(crate) fn service_name(cfg: &Config, slot: usize, en: bool) -> &'static str {
+    let found = match slot {
+        0 => preset(&cfg.segment, SEGMENT_PRESETS),
+        1 => preset(&cfg.text, TEXT_PRESETS),
+        2 => preset(&cfg.vision, VISION_PRESETS),
+        3 => preset(&cfg.realtime, REALTIME_PRESETS),
+        4 => return "Whisper",
+        _ => {
+            return match cfg.local_model.as_str() {
+                "fun-asr-nano" => "Fun-ASR-Nano",
+                "paraformer-zh-streaming" => "Paraformer",
+                "moss-transcribe-diarize" => "MOSS",
+                _ => label(en, "本地模型", "Local model"),
+            }
+        }
+    };
+    found.map_or(label(en, "自定义", "Custom"), |item| item.0)
+}
 fn endpoint(
     ui: &mut Ui,
     p: Palette,
     en: bool,
     ep: &mut Endpoint,
-    list: &[(&str, &str, &str)],
+    list: &[Preset],
     saved: &Endpoint,
-    mode: (bool, bool),
+    mode: (bool, bool, bool),
 ) -> bool {
-    let (vision, demo) = mode;
-    let name = list
-        .iter()
-        .find(|(_, url, m)| ep.url == *url && ep.model == *m)
-        .map_or(label(en, "自定义", "Custom"), |v| v.0);
+    let (vision, demo, busy) = mode;
+    let name = preset(ep, list).map_or(label(en, "自定义", "Custom"), |item| item.0);
     row(ui, p, label(en, "预设", "Preset"), |ui| {
         egui::ComboBox::from_id_salt("preset")
             .selected_text(name)
@@ -235,25 +261,18 @@ fn endpoint(
         ep.key.clear()
     }
     edit(ui, p, label(en, "模型名", "Model"), &mut ep.model, false);
-    let key = sanitize_key(&ep.key);
-    let key_label = if key.chars().count() > 8 {
-        format!(
-            "Key ····{}",
-            key.chars()
-                .skip(key.chars().count() - 4)
-                .collect::<String>()
-        )
-    } else {
-        "API Key".to_owned()
-    };
-    edit(ui, p, &key_label, &mut ep.key, true);
+    edit(ui, p, "API Key", &mut ep.key, true);
     if vision {
         edit(ui, p, label(en, "独立代理", "Proxy"), &mut ep.proxy, false)
     }
     let mut test = false;
+    let selected = preset(ep, list).map(|(_, url, model)| (url, model));
     ui.horizontal_wrapped(|ui| {
         test = ui
-            .button(label(en, "测试连接", "Test connection"))
+            .add_enabled(
+                !busy,
+                egui::Button::new(label(en, "测试连接", "Test connection")),
+            )
             .clicked();
         if !ep.key.is_empty() && ui.button(label(en, "清除密钥", "Clear key")).clicked() {
             ep.key.clear()
@@ -265,27 +284,19 @@ fn endpoint(
         {
             ep.key.clone_from(&saved.key);
         }
-        if let Some(site) = crate::setup::key_page(&ep.url) {
+        if let Some(site) = selected.and_then(|(url, _)| crate::setup::key_page(url)) {
             ui.hyperlink_to(label(en, "申请密钥", "Get key"), site);
         }
     });
+    let realtime = list
+        .first()
+        .is_some_and(|(_, url, _)| url.starts_with("wss:"));
+    crate::setup::field_help(ui, p, en, selected, realtime);
     test
 }
 impl Desk {
-    fn probe_message(&self, ui: &mut Ui, p: Palette, index: usize) {
-        let slot = self.draft.test_slot(index);
-        if self.checked.as_ref().is_some_and(|(slot, cfg)| {
-            *slot == index
-                && cfg.test_slot(index) == self.draft.test_slot(index)
-                && self.draft.same_test(cfg, cfg.test_slot(index))
-        }) && !self.settings_message.is_empty()
-        {
-            subtle(ui, p, &self.settings_message);
-        } else if let Some(v) = self.draft.verdicts[slot] {
-            subtle(ui, p, &crate::setup::verdict(v, self.draft.ui_en));
-        }
-    }
     pub fn settings(&mut self, ui: &mut Ui, p: Palette, b: Rect, tight: bool) {
+        self.remember_probe(ui);
         let page = self.page.unwrap();
         let en = self.draft.ui_en;
         let t = |a, b| label(en, a, b);
@@ -743,12 +754,12 @@ impl Desk {
                             &mut self.draft.text,
                             TEXT_PRESETS,
                             &self.cfg.text,
-                            (false, self.demo),
+                            (false, self.demo, self.probe_busy),
                         )
                     })
                     .inner
                 {
-                    self.probe(1)
+                    self.test_connection(ui, 1)
                 }
                 self.probe_message(ui, p, 1);
                 ui.separator();
@@ -762,12 +773,12 @@ impl Desk {
                             &mut self.draft.vision,
                             VISION_PRESETS,
                             &self.cfg.vision,
-                            (true, self.demo),
+                            (true, self.demo, self.probe_busy),
                         )
                     })
                     .inner
                 {
-                    self.probe(2)
+                    self.test_connection(ui, 2)
                 }
                 self.probe_message(ui, p, 2);
             }
@@ -793,8 +804,8 @@ impl Desk {
                     ui,
                     p,
                     t(
-                        "完整退出再启动后生效。请在接收端核实共享效果。",
-                        "Applies on full restart. Verify with the receiver before sharing.",
+                        "完整退出后重启生效。仅共享目标文档，避免露出底层窗口。请在接收端核对。",
+                        "Applies on restart. Share only the intended document and check the receiver for exposed windows.",
                     ),
                 );
                 ui.separator();
@@ -861,7 +872,7 @@ impl Desk {
                                 .clicked();
                         });
                         if run {
-                            self.probe(role);
+                            self.test_connection(ui, role);
                         }
                         self.probe_message(ui, p, role);
                     }
@@ -870,7 +881,11 @@ impl Desk {
                     }
                 }
                 title(ui, p, t("运行状态", "Runtime"));
-                ui.label(self.asr_label());
+                if self.cfg.backend == "local" {
+                    ui.label(self.asr_label());
+                } else {
+                    ui.label(service_name(&self.cfg, self.cfg.test_slot(0), en));
+                }
                 let report = self.diagnostic_summary();
                 ui.monospace(&report);
                 if ui.button(t("复制诊断信息", "Copy diagnostics")).clicked() {
@@ -945,9 +960,9 @@ impl Desk {
                     &mut self.draft.realtime,
                     REALTIME_PRESETS,
                     &self.cfg.realtime,
-                    (false, self.demo),
+                    (false, self.demo, self.probe_busy),
                 ) {
-                    self.probe(0)
+                    self.test_connection(ui, 0)
                 }
             }
             _ => {
@@ -958,9 +973,9 @@ impl Desk {
                     &mut self.draft.segment,
                     SEGMENT_PRESETS,
                     &self.cfg.segment,
-                    (false, self.demo),
+                    (false, self.demo, self.probe_busy),
                 ) {
-                    self.probe(0)
+                    self.test_connection(ui, 0)
                 }
             }
         }
@@ -995,10 +1010,13 @@ impl Desk {
                 ),
             );
             if ui
-                .button(t("测试本地识别服务", "Test local ASR service"))
+                .add_enabled(
+                    !self.probe_busy,
+                    egui::Button::new(t("测试本地识别服务", "Test local ASR service")),
+                )
                 .clicked()
             {
-                self.probe(0)
+                self.test_connection(ui, 0)
             }
         }
         self.probe_message(ui, p, 0);
@@ -1074,6 +1092,23 @@ impl Desk {
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+    #[test]
+    fn provider_guide_needs_exact_model_endpoint_and_capability() {
+        let mut cfg = Config::default();
+        cfg.text.url = " HTTPS://API.DEEPSEEK.COM/v1/// ".into();
+        assert_eq!(service_name(&cfg, 1, true), "DeepSeek Flash");
+        cfg.text.model = "deepseek-flash-custom".into();
+        assert_eq!(service_name(&cfg, 1, true), "Custom");
+        cfg.text = cfg.vision.clone();
+        assert!(preset(&cfg.text, TEXT_PRESETS).is_none());
+        cfg.vision.url.push_str("?token=sk-private");
+        assert_eq!(service_name(&cfg, 2, true), "Custom");
+        cfg.text = Endpoint::at(
+            "https://relay.invalid/api.deepseek.com/v1",
+            "deepseek-flash",
+        );
+        assert_eq!(service_name(&cfg, 1, true), "Custom");
+    }
     #[test]
     fn native_service_choices_track_the_original_catalog_by_role() {
         use std::collections::BTreeSet;

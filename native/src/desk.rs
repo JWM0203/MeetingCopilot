@@ -30,6 +30,21 @@ pub enum Menu {
     History,
     Privacy,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hint {
+    Upgrade,
+    Tray,
+}
+impl Hint {
+    fn upgrade(cfg: &Config, imported: bool) -> Option<Self> {
+        (!cfg.setup
+            && !cfg.upgrade_notice_shown
+            && cfg.setup_step == 0
+            && cfg.plan.is_empty()
+            && (cfg.pre_wizard || imported))
+            .then_some(Self::Upgrade)
+    }
+}
 #[derive(Default)]
 pub struct Input {
     pub stream: Option<asr::Capture>,
@@ -38,6 +53,7 @@ pub struct Input {
     pub level: f32,
     pub partial: String,
     pub started: bool,
+    pub processing: Option<bool>,
     pub info: String,
     pub stopping: bool,
     pub switch_mic: bool,
@@ -64,6 +80,7 @@ pub struct Desk {
     pub guiding: bool,
     pub focus: bool,
     pub hidden: bool,
+    pub hint: Option<Hint>,
     pub inputs: [Input; 2],
     pub previews: [crate::device_preview::Preview; 2],
     pub latencies: VecDeque<u64>,
@@ -153,9 +170,15 @@ impl Desk {
         };
         let desktop = (!demo).then(|| platform::Desktop::new(hwnd, &cfg.toggle, &cfg.shot));
         let (tx, rx) = channel();
-        let first = !cfg.setup;
+        // Hand-configured profiles keep their existing choices and can opt in.
+        let first = !cfg.setup && !cfg.pre_wizard;
         let page = first.then(|| crate::setup::step(cfg.setup_step));
         let mut desk = Self {
+            hint: if demo {
+                None
+            } else {
+                Hint::upgrade(&cfg, false)
+            },
             launch_protection: cfg.stealth,
             checked: None,
             probe_seq: 0,
@@ -246,6 +269,53 @@ impl Desk {
     pub fn protection_warning(&self) -> bool {
         !self.demo && self.protected != Some(self.launch_protection)
     }
+    pub fn queue_tray_hint(&mut self, tray_available: bool) {
+        if !self.demo
+            && !self.hidden
+            && self.hint.is_none()
+            && !self.cfg.tray_notice_shown
+            && !self.launch_protection
+            && !self.cfg.stealth
+            && self.protected == Some(false)
+            && tray_available
+        {
+            self.hint = Some(Hint::Tray);
+        }
+    }
+    pub fn visible_hint(&self) -> Option<Hint> {
+        if self.demo
+            || self.hidden
+            || self.quitting
+            || self.protection_warning()
+            || self.page.is_some()
+            || self.menu.is_some()
+            || self.rename.is_some()
+            || self.confirming.is_some()
+        {
+            return None;
+        }
+        self.hint.filter(|hint| match hint {
+            Hint::Upgrade => !self.cfg.setup,
+            Hint::Tray => !self.launch_protection && !self.cfg.stealth,
+        })
+    }
+    pub fn mark_hint_shown(&mut self, hint: Hint) {
+        // Keep the banner dismissible for this visit, but never reissue it
+        // on launch. Avoid retrying a failed save on every repaint.
+        match hint {
+            Hint::Tray if !self.cfg.tray_notice_shown => self.cfg.tray_notice_shown = true,
+            Hint::Upgrade if !self.cfg.upgrade_notice_shown => {
+                self.cfg.upgrade_notice_shown = true;
+                // An explicit import can establish a legacy profile without a
+                // native settings file. Keep setup optional on its next launch.
+                self.cfg.pre_wizard = true;
+            }
+            _ => return,
+        }
+        if !self.demo && self.cfg.save().is_err() {
+            self.note(self.t("无法保存提示记录。", "Could not save hint preferences."));
+        }
+    }
     pub fn note(&mut self, msg: impl Into<String>) {
         self.notice = msg.into();
         self.expires = now() + 4600;
@@ -282,6 +352,9 @@ impl Desk {
     }
     pub fn page(&mut self, p: Page) {
         if p == Page::Plan {
+            if self.hint == Some(Hint::Upgrade) {
+                self.hint = None;
+            }
             self.guiding = true;
         } else if !crate::setup::PAGES.contains(&p) {
             self.guiding = false;
@@ -331,6 +404,7 @@ impl Desk {
         let old = self.cfg.clone();
         let mut cfg = self.draft.normalized();
         cfg.setup = complete;
+        cfg.pre_wizard = false;
         cfg.setup_step = if complete { 0 } else { self.step_index() };
         if cfg.toggle.eq_ignore_ascii_case(&cfg.shot) && !cfg.toggle.is_empty() {
             self.note("快捷键重复 · Shortcut conflict");
@@ -382,6 +456,7 @@ impl Desk {
             }
         }
         self.save_scope();
+        self.hint = None;
         self.warm();
         if self.draft_double != self.double {
             self.bilingual();
@@ -414,6 +489,7 @@ impl Desk {
             inp.stamp = now();
             inp.origin = self.book.current_id.clone();
             inp.started = false;
+            inp.processing = None;
             inp.partial.clear();
             inp.info.clear();
             inp.level = 0.;
@@ -956,6 +1032,12 @@ impl Desk {
             }
             "migrate" => {
                 if let Ok(list) = serde_json::from_value::<Vec<Session>>(v["sessions"].clone()) {
+                    if list.is_empty() {
+                        return;
+                    }
+                    if let Some(hint) = Hint::upgrade(&self.cfg, true) {
+                        self.hint = Some(hint);
+                    }
                     for item in list.into_iter().rev() {
                         self.book.add(item)
                     }
@@ -1126,6 +1208,9 @@ impl Desk {
             return;
         }
         match kind {
+            "micProcessing" if me && a.active() && !a.stopping => {
+                a.processing = Some(v["aec"] == true);
+            }
             "audio" => {
                 a.frames = n(&v, "frames");
                 a.level = v["level"].as_f64().unwrap_or(0.) as f32
@@ -1147,6 +1232,7 @@ impl Desk {
                     && !self.quitting;
                 a.stream.take();
                 a.started = false;
+                a.processing = None;
                 a.stopping = false;
                 a.level = 0.;
                 a.info.clear();
@@ -1226,6 +1312,136 @@ mod tests {
     use super::*;
     fn fixture() -> Desk {
         Desk::from_window(0, Config::default(), Book::default(), true, None)
+    }
+    #[test]
+    fn upgrade_hint_needs_an_unconfigured_legacy_profile_or_import() {
+        let mut cfg = Config::default();
+        assert_eq!(Hint::upgrade(&cfg, false), None);
+        assert_eq!(Hint::upgrade(&cfg, true), Some(Hint::Upgrade));
+        cfg.setup_step = 2;
+        assert_eq!(Hint::upgrade(&cfg, true), None);
+        cfg.setup_step = 0;
+        cfg.plan = "recommended".into();
+        assert_eq!(Hint::upgrade(&cfg, true), None);
+        cfg.plan.clear();
+        cfg.pre_wizard = true;
+        assert_eq!(Hint::upgrade(&cfg, false), Some(Hint::Upgrade));
+        cfg.setup = true;
+        assert_eq!(Hint::upgrade(&cfg, true), None);
+        cfg.setup = false;
+        cfg.pre_wizard = false;
+        let mut d = fixture();
+        d.cfg = cfg;
+        d.event(json!({"kind":"migrate","sessions":[Session::new("sample")]}));
+        assert_eq!(d.hint, Some(Hint::Upgrade));
+        assert_eq!(d.visible_hint(), None); // demo suppresses banners
+        d.mark_hint_shown(Hint::Upgrade);
+        let reloaded: Config =
+            serde_json::from_value(serde_json::to_value(&d.cfg).unwrap()).unwrap();
+        assert!(reloaded.pre_wizard && !reloaded.setup);
+        assert_eq!(Hint::upgrade(&reloaded, false), None);
+        assert_eq!(Hint::upgrade(&reloaded, true), None);
+    }
+    #[test]
+    fn tray_hint_waits_for_restore_and_requires_confirmed_protection_off() {
+        let mut d = fixture();
+        d.cfg.stealth = false;
+        d.launch_protection = false;
+        d.protected = Some(false);
+        d.queue_tray_hint(true);
+        assert_eq!(d.hint, None);
+        d.demo = false;
+        d.queue_tray_hint(false);
+        assert_eq!(d.hint, None);
+        for (requested, actual) in [(true, Some(false)), (false, None), (false, Some(true))] {
+            d.launch_protection = requested;
+            d.protected = actual;
+            d.queue_tray_hint(true);
+            assert_eq!(d.hint, None);
+        }
+        d.protected = Some(false);
+        d.queue_tray_hint(true);
+        d.hidden = true;
+        assert_eq!(d.visible_hint(), None);
+        d.hidden = false;
+        d.menu = Some(Menu::More);
+        assert_eq!(d.visible_hint(), None);
+        d.menu = None;
+        assert_eq!(d.visible_hint(), Some(Hint::Tray));
+        d.demo = true;
+        d.mark_hint_shown(Hint::Tray);
+        d.hint = None;
+        d.demo = false;
+        d.queue_tray_hint(true);
+        assert_eq!(d.hint, None);
+        d.demo = true;
+    }
+    #[test]
+    fn inline_hint_clicks_dismiss_or_open_setup_in_the_same_viewport() {
+        for (hint, x, open) in [
+            (Hint::Upgrade, 590., false),
+            (Hint::Upgrade, 490., true),
+            (Hint::Tray, 590., false),
+        ] {
+            let mut d = fixture();
+            d.cfg.ui_en = true;
+            d.hint = Some(hint);
+            let ctx = egui::Context::default();
+            let pos = pos2(x, 62.);
+            for pressed in [None, Some(true), Some(false)] {
+                let mut events = vec![egui::Event::PointerMoved(pos)];
+                if let Some(pressed) = pressed {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: egui::PointerButton::Primary,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(r(0., 0., 640., 380.)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                d.inline_hint(ui, Palette::new(false), r(0., 46., 640., 33.), hint);
+                            });
+                    },
+                );
+                assert_eq!(output.viewport_output.len(), 1);
+            }
+            assert_eq!(d.hint, None);
+            assert_eq!(d.page == Some(Page::Plan), open);
+            assert_eq!(d.guiding, open);
+            assert_eq!(d.cfg.upgrade_notice_shown, hint == Hint::Upgrade);
+            assert_eq!(d.cfg.tray_notice_shown, hint == Hint::Tray);
+        }
+    }
+    #[test]
+    fn mic_processing_tracks_only_the_current_live_microphone() {
+        for stop in ["audioError", "audioStopped", "manual"] {
+            let mut d = fixture();
+            d.inputs[1].seq = 2;
+            let update = |seq, me, aec| json!({"kind":"micProcessing","seq":seq,"me":me,"aec":aec});
+            d.event(update(0, false, true));
+            assert_eq!(d.inputs[0].processing, None);
+            d.event(update(2, true, false));
+            assert_eq!(d.inputs[1].processing, Some(false));
+            d.event(update(2, true, true));
+            d.event(update(1, true, false));
+            assert_eq!(d.inputs[1].processing, Some(true));
+            if stop == "manual" {
+                d.capture(1)
+            } else {
+                d.event(json!({"kind":stop,"me":true,"seq":2}));
+            }
+            d.event(update(2, true, true));
+            assert_eq!(d.inputs[1].processing, None);
+        }
     }
     #[test]
     fn scope_must_be_explicit_and_cannot_expand_on_uncheck() {

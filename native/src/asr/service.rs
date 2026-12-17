@@ -4,6 +4,7 @@ use super::{
     Events,
 };
 use crate::data::{now, uid, Endpoint};
+use crate::provider_help as help;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{blocking::Client, Url};
 use serde_json::{json, Value};
@@ -14,9 +15,9 @@ use std::{
 };
 use tungstenite::{client::IntoClientRequest, stream::MaybeTlsStream, Message, WebSocket};
 
-const URL_ERROR: &str = "请检查识别地址 · Check the ASR URL";
-const WS_ERROR: &str = "识别连接中断 · ASR connection lost";
-const TIMEOUT: &str = "识别服务超时 · ASR service timed out";
+const URL_ERROR: &str = "CONFIG_ERROR · 请检查识别地址 · Check the ASR URL";
+const WS_ERROR: &str = "NETWORK_UNREACHABLE · 识别连接中断 · ASR connection lost";
+const TIMEOUT: &str = "TIMEOUT · 识别服务超时 · ASR service timed out";
 const REQUEST_ERROR: &str = "识别请求失败 · ASR request failed";
 
 pub(super) fn validate(ep: &Endpoint, realtime: bool) -> Result<(), String> {
@@ -35,7 +36,7 @@ pub(super) fn validate(ep: &Endpoint, realtime: bool) -> Result<(), String> {
         return Err(URL_ERROR.into());
     }
     if ep.model.trim().is_empty() || (!loopback && ep.key.trim().is_empty()) {
-        return Err("请填写识别模型和密钥 · ASR model and API key required".into());
+        return Err(help::CONFIG_ERROR.message());
     }
     Ok(())
 }
@@ -55,7 +56,7 @@ impl Cloud {
         if !endpoint.proxy.trim().is_empty() {
             builder = builder.proxy(
                 reqwest::Proxy::all(endpoint.proxy.trim())
-                    .map_err(|_| "无效代理 · Invalid proxy")?,
+                    .map_err(|_| help::PROXY_ERROR.message())?,
             );
         }
         let client = builder.build().map_err(|_| REQUEST_ERROR)?;
@@ -91,19 +92,22 @@ impl Cloud {
                     "input_audio":{"data":STANDARD.encode(audio),"format":"wav"}}]}]
             }))
             .send()
-            .map_err(|e| {
-                if e.is_timeout() {
-                    TIMEOUT
-                } else {
-                    REQUEST_ERROR
-                }
-            })?;
+            .map_err(|e| help::network(&e, !self.endpoint.proxy.trim().is_empty()))?;
         let status = response.status();
         if !status.is_success() {
-            return Err(format!("{REQUEST_ERROR} (HTTP {})", status.as_u16()));
+            let mut detail = Vec::new();
+            if matches!(status.as_u16(), 400 | 422) {
+                let _ = response.take(16384).read_to_end(&mut detail);
+            }
+            return Err(help::http(status.as_u16(), &detail));
         }
         let reply: Value =
             serde_json::from_reader(response.take(1 << 20)).map_err(|_| REQUEST_ERROR)?;
+        if !reply["error"].is_null() {
+            return Err(help::provider(&reply["error"])
+                .unwrap_or(help::PROVIDER_ERROR)
+                .message());
+        }
         reply["choices"][0]["message"]["content"]
             .as_str()
             .map(|s| s.trim().to_owned())
@@ -125,7 +129,7 @@ fn connect(endpoint: &Endpoint) -> Result<Socket, String> {
             "Authorization",
             format!("Bearer {key}")
                 .parse()
-                .map_err(|_| "无效密钥 · Invalid API key")?,
+                .map_err(|_| help::INVALID_KEY.message())?,
         );
     }
     let uri = req.uri();
@@ -141,11 +145,11 @@ fn connect(endpoint: &Endpoint) -> Result<Socket, String> {
     let began = Instant::now();
     let socket = (host, port)
         .to_socket_addrs()
-        .map_err(|_| URL_ERROR)?
+        .map_err(|_| help::DNS_ERROR.message())?
         .find_map(|addr| {
             TcpStream::connect_timeout(&addr, budget.saturating_sub(began.elapsed())).ok()
         })
-        .ok_or("识别服务连接失败 · ASR connection failed")?;
+        .ok_or_else(|| help::NETWORK_UNREACHABLE.message())?;
     socket.set_nodelay(true).map_err(|_| WS_ERROR)?;
     socket
         .set_read_timeout(Some(budget))
@@ -156,8 +160,18 @@ fn connect(endpoint: &Endpoint) -> Result<Socket, String> {
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(1 << 20))
         .max_frame_size(Some(1 << 20));
-    let (ws, _) = tungstenite::client_tls_with_config(req, socket, Some(config), None)
-        .map_err(|_| "识别握手失败，请检查地址、证书和密钥 · ASR WebSocket handshake failed")?;
+    let (ws, _) =
+        tungstenite::client_tls_with_config(req, socket, Some(config), None).map_err(|error| {
+            match error {
+                tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+                    help::http(response.status().as_u16(), &[])
+                }
+                tungstenite::HandshakeError::Failure(tungstenite::Error::Tls(_)) => {
+                    help::TLS_ERROR.message()
+                }
+                _ => help::NETWORK_UNREACHABLE.message(),
+            }
+        })?;
     Ok(ws)
 }
 
@@ -262,10 +276,9 @@ impl Task {
         let event = header["event"].as_str().unwrap_or_default();
         match event {
             "task-failed" => {
-                return Err(
-                    "识别任务失败，请检查模型、密钥或额度 · Check ASR model, API key and quota"
-                        .into(),
-                )
+                return Err(help::provider(header)
+                    .unwrap_or(help::PROVIDER_ERROR)
+                    .message())
             }
             "result-generated" => {
                 let s = &reply["payload"]["output"]["sentence"];

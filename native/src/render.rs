@@ -1,4 +1,5 @@
 use super::*;
+use crate::desk::Hint;
 use egui::Align;
 use std::time::Duration;
 impl eframe::App for Desk {
@@ -49,6 +50,8 @@ impl eframe::App for Desk {
         let p = Palette::new(light);
         let a = self.view().alpha;
         ctx.style_mut(|s| {
+            s.url_in_tooltip = false;
+            s.explanation_tooltips = false;
             s.visuals.selection.bg_fill = alpha(p.accent, 66);
             s.visuals.selection.stroke = Stroke::new(1., p.accent);
             s.visuals.widgets.active.fg_stroke.color = p.accent;
@@ -103,7 +106,12 @@ impl eframe::App for Desk {
                         rgb(0xffb692),
                     )
                 }
-                let top = th + lh;
+                let mut top = th + lh;
+                if let Some(hint) = self.visible_hint() {
+                    let strip = r(0., top, main_w, 33.);
+                    self.inline_hint(&mut base, p, strip, hint);
+                    top = strip.bottom();
+                }
                 let left = if self.focus || drawer {
                     0.
                 } else {
@@ -190,6 +198,76 @@ impl eframe::App for Desk {
     }
 }
 impl Desk {
+    pub(crate) fn inline_hint(&mut self, ui: &mut Ui, p: Palette, strip: Rect, hint: Hint) {
+        self.mark_hint_shown(hint);
+        let upgrade = hint == Hint::Upgrade;
+        let message = if upgrade {
+            self.t(
+                "可用配置向导检查现有设置并测试连接。",
+                "Review your settings and test connections in the setup wizard.",
+            )
+        } else {
+            self.t(
+                "隐藏后仍在运行。点击托盘图标恢复窗口，右键打开菜单退出。",
+                "Click the tray icon to restore the window. Right-click to find Quit.",
+            )
+        };
+        ui.painter().rect_filled(strip, 0, p.muted);
+        line(
+            ui,
+            strip.left(),
+            strip.bottom(),
+            strip.right(),
+            strip.bottom(),
+            p.line,
+        );
+        let y = strip.center().y - 13.;
+        let dismiss = r(strip.right() - 90., y, 78., 26.);
+        let action = r(dismiss.left() - 114., y, 110., 26.);
+        let edge = if upgrade {
+            action.left()
+        } else {
+            dismiss.left()
+        };
+        text(
+            ui,
+            r(16., strip.top(), edge - 20., strip.height()),
+            message,
+            font(12.),
+            p.text,
+        );
+        if upgrade
+            && button(
+                ui,
+                "review-setup",
+                action,
+                self.t("检查配置", "Check setup"),
+                font(12.),
+                p.accent,
+                p,
+                false,
+            )
+        {
+            self.page(Page::Plan);
+        }
+        if button(
+            ui,
+            "dismiss-hint",
+            dismiss,
+            if upgrade {
+                self.t("暂时跳过", "Not now")
+            } else {
+                self.t("知道了", "Got it")
+            },
+            font(12.),
+            p.dim,
+            p,
+            false,
+        ) {
+            self.hint = None;
+        }
+    }
+
     pub fn hide(&mut self, ctx: &egui::Context, hidden: bool) {
         if hidden && self.demo {
             ctx.send_viewport_cmd(Cmd::Minimized(true));
@@ -202,9 +280,28 @@ impl Desk {
             ));
             return;
         }
+        if hidden && !self.hidden {
+            // Never delay hiding or create a shell notification. Queue one
+            // in-window explanation for the next successful restore.
+            if self.hint == Some(Hint::Tray) && self.cfg.tray_notice_shown {
+                self.hint = None;
+            }
+            self.queue_tray_hint(self.desktop.as_ref().is_some_and(|d| d.tray_available()));
+        }
+        if self.launch_protection && !self.demo {
+            if !platform::cloak(self.hwnd, hidden) {
+                self.note(self.t(
+                    "无法切换窗口显示状态。",
+                    "Unable to change window visibility.",
+                ));
+                return;
+            }
+            self.protected = platform::protected(self.hwnd);
+        } else {
+            ctx.send_viewport_cmd(Cmd::Visible(!hidden));
+        }
         self.hidden = hidden;
         self.menu = None;
-        ctx.send_viewport_cmd(Cmd::Visible(!hidden));
         if !hidden {
             ctx.send_viewport_cmd(Cmd::Focus)
         }

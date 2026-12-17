@@ -1,4 +1,5 @@
 use crate::data::Endpoint;
+use crate::provider_help as help;
 use reqwest::{Client, Proxy, Url};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,8 +7,6 @@ use std::time::Duration;
 
 const CANCELLED: &str = "已取消 · Cancelled";
 const INVALID: &str = "模型返回的数据无效 · Invalid model response";
-const NETWORK: &str = "连接中断，请检查网络和代理 · Check network and proxy";
-const TIMEOUT: &str = "模型请求超时 · Request timed out";
 const NO_ANSWER: &str = "未收到回答正文，请核对模型 · No answer text";
 const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 
@@ -30,11 +29,11 @@ pub(super) fn check(cancel: &AtomicBool) -> Result<(), String> {
 }
 
 fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value), String> {
-    let bad_url = "请检查模型地址 · Invalid endpoint";
+    let bad_url = help::CONFIG_ERROR.message();
     if !e.ready() {
-        return Err("请填写模型、地址和密钥 · Check model, endpoint and key".into());
+        return Err(bad_url);
     }
-    let mut url = Url::parse(e.url.trim()).map_err(|_| bad_url)?;
+    let mut url = Url::parse(e.url.trim()).map_err(|_| bad_url.clone())?;
     let loopback = matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
     if !(url.scheme() == "https" || (loopback && url.scheme() == "http"))
         || !url.username().is_empty()
@@ -42,7 +41,7 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
         || url.host_str().is_none()
         || url.fragment().is_some()
     {
-        return Err(bad_url.into());
+        return Err(bad_url);
     }
     let base = url.path().trim_end_matches('/');
     if base.ends_with("/chat/completions") {
@@ -87,29 +86,11 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
     Ok((url, body))
 }
 
-fn transport(err: reqwest::Error) -> String {
-    // URLs, prompt text, screenshots and provider bodies may contain secrets.
-    if err.is_timeout() {
-        TIMEOUT.into()
-    } else {
-        NETWORK.into()
-    }
-}
-
-fn http_error(code: u16) -> String {
-    let tip = match code {
-        401 | 403 => "请核对密钥和权限 · Check key and access",
-        404 => "请核对地址和模型名称 · Check endpoint and model",
-        429 => "请检查配额或稍后重试 · Check quota or retry later",
-        400 | 422 => "模型不支持该请求 · Check model capabilities",
-        _ => "请求失败 · Request failed",
-    };
-    format!("HTTP {code} · {tip}")
-}
-
 fn content(value: &Value) -> Result<Option<&str>, String> {
     if value.get("error").is_some_and(|v| !v.is_null()) {
-        return Err("模型服务返回错误 · Provider error".into());
+        return Err(help::provider(&value["error"])
+            .unwrap_or(help::PROVIDER_ERROR)
+            .message());
     }
     let choice = &value["choices"][0];
     Ok(choice["delta"]["content"]
@@ -183,19 +164,31 @@ async fn send(
         } else {
             format!("http://{address}")
         };
-        let proxy = Proxy::all(address).map_err(|_| "代理地址无效 · Invalid proxy")?;
+        let proxy = Proxy::all(address).map_err(|_| help::PROXY_ERROR.message())?;
         builder = builder.proxy(proxy);
     }
+    let proxied = matches!(kind, Kind::Vision | Kind::VisionTest) && !e.proxy.trim().is_empty();
+    let transport = |err| help::network(&err, proxied);
     let client = builder.build().map_err(transport)?;
     let key = crate::data::sanitize_key(&e.key);
     if key.is_empty() {
-        return Err("请填写密钥 · Missing key".into());
+        return Err(help::CONFIG_ERROR.message());
     }
     let req = client.post(url).bearer_auth(key).json(&body);
     check(cancel)?;
     let mut res = req.send().await.map_err(transport)?;
     if !res.status().is_success() {
-        return Err(http_error(res.status().as_u16()));
+        let status = res.status().as_u16();
+        let mut detail = Vec::new();
+        if matches!(status, 400 | 422) {
+            while let Ok(Some(chunk)) = res.chunk().await {
+                if detail.len() + chunk.len() > 16384 {
+                    break;
+                }
+                detail.extend_from_slice(&chunk);
+            }
+        }
+        return Err(help::http(status, &detail));
     }
     let stream = kind == Kind::Answer
         && !res
@@ -252,7 +245,7 @@ pub(super) fn complete(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|_| NETWORK)?;
+        .map_err(|_| help::NETWORK_UNREACHABLE.message())?;
     let timeout = Duration::from_secs(if matches!(kind, Kind::TextTest | Kind::VisionTest) {
         15
     } else {

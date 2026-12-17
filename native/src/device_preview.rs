@@ -10,12 +10,14 @@ pub struct Preview {
     level: f32,
     state: String,
     error: String,
+    processing: Option<bool>,
 }
 impl Preview {
     fn poll(&mut self) {
         let Some(rx) = &self.rx else { return };
         for event in rx.try_iter() {
             match event["kind"].as_str() {
+                Some("micProcessing") => self.processing = event["aec"].as_bool(),
                 Some("audio") => {
                     self.level = event["level"].as_f64().unwrap_or(0.) as f32;
                     self.state = desk::s(&event, "state");
@@ -25,6 +27,7 @@ impl Preview {
                     self.state = desk::s(&event, "state");
                 }
                 Some("audioStopped") => {
+                    self.processing = None;
                     self.live = None;
                     self.level = 0.;
                 }
@@ -112,6 +115,32 @@ impl Desk {
         });
         if !preview.error.is_empty() {
             subtle(ui, p, &preview.error)
+        }
+        if i == 1 && !self.demo {
+            let mode = if active {
+                self.inputs[i].processing
+            } else {
+                preview.processing
+            };
+            match mode {
+                Some(true) => subtle(
+                    ui,
+                    p,
+                    t(
+                        "消回声 · 降噪 · 自动增益",
+                        "Echo cancellation · Noise reduction · Auto gain",
+                    ),
+                ),
+                Some(false) => subtle(
+                    ui,
+                    p,
+                    t(
+                        "降噪 · 自动增益，回放参考不可用",
+                        "Noise reduction · Auto gain. Playback reference unavailable.",
+                    ),
+                ),
+                None => {}
+            }
         }
     }
     pub fn hud_text(&self) -> String {
