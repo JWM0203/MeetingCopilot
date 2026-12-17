@@ -21,7 +21,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release. The macOS client remains unchanged.
 
-![The Rust desktop switches between transcription, focus mode, light theme and the tray menu](docs/windows/native/meeting.gif)
+![The Rust desktop switches between transcription, focus mode, light theme and an English answer](docs/windows/native/meeting.gif)
 
 These animations come from the Rust app's offline demo. It uses a fictional meeting, scripted answers and a rendered backdrop. It leaves the microphone, saved meetings, model services and screen capture protection off. See the [full-size window](docs/windows/native/meeting.png) or save the [interactive HTML prototype](docs/prototypes/meeting-desk/index.html) locally to explore the layout.
 
@@ -53,16 +53,18 @@ The transcript pane reports loading, connection and signal status. Local models 
 2. Select an utterance or drag across lines to ask about a passage. The answer starts with a short lead. Choose **Full** for the rest. Press `F` to focus, `T` to translate or `/` to ask a follow-up. You can cancel a response during generation.
 3. Use the plus button to add a résumé or job description, or ask about a screen region. **Files** lets you select a library folder and narrow its scope for this meeting. Use the meeting menu to switch, rename, export, delete or undo deletion.
 4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click once to toggle and remember your choice immediately. **Settings → More** reflects the same state. Canceling other edits leaves this choice in effect. **Turning protection off can expose the window immediately.**
-5. Drag the settings header or the exposed part of the main panel to move the whole window. Click the exposed area to return to the meeting. Right-click the system tray icon to open an [in-window menu](docs/windows/native/tray-en.png) for settings, audio and speech, hide or quit. Left-click to restore the window.
+5. Drag the settings header or the exposed part of the main panel to move the whole window. Click the exposed area to return to the meeting. Right-click the system tray icon to open a [shortcut menu](docs/windows/native/tray-en.png) beside the pointer. Show or hide the main window, open Settings or Audio, or quit. Opening or dismissing the menu leaves the main window as it was. Press Esc to dismiss it. Left-click to restore the app.
 6. Use **Settings → More → Feedback** for GitHub Issues or the RedNote project post. The app only opens the link. Remove credentials and meeting content before posting.
 
-**Translation and answers.** Configure a text provider under Models. Hover over a line and click its translation icon, or press `T` to translate the latest and subsequent lines into Chinese. Click the original line to request an answer. Translation disables thinking on supported official DeepSeek and MiMo models. Answers keep their usual reasoning settings. See [a packaged run with a synthetic English question, its Chinese translation and a reply](docs/windows/native/translation.png).
+**Translation and answers.** Configure a text provider under Models. Hover over a line and click its translation icon, or press `T` to translate the latest and subsequent lines. Chinese goes to English and English goes to Simplified Chinese. Mixed speech follows the main language of the sentence. Duplicate translations from older sessions are hidden. Click the translation icon to retry a line. Click the original line to request an answer. Translation disables thinking on supported official DeepSeek and MiMo models. Answers keep their usual reasoning settings. See [a packaged run with sample sentences in both languages](docs/windows/native/translation.png).
+
+**Switch the current answer.** Click `EN` or `ZH` below the answer. On first use, only the current reply goes to the text model for translation. The original remains available and switching back uses the saved version. The choice also sets the language for future answers. Copy and export use the displayed version.
 
 **Microphone processing** starts with capture. Echo cancellation uses a local reference from the selected output device even when system transcription is off. It uses the Windows default if no output was selected. The reference is kept out of the recognition stream. Noise reduction and adaptive digital gain affect the microphone only and leave system volume unchanged. If the reference is unavailable, **Settings → Audio** shows the two remaining effects. Reopen the microphone after restoring the device.
 
 **Share only the document window you intend to show.** In our same-PC test the recipient saw only the chosen document. Directly sharing MeetingCopilot briefly exposed the background before the image went black. System dialogs, input methods, tray items and other apps’ overlays may appear separately. Check the recipient’s view and a recording with harmless content before a meeting.
 
-`Ctrl+B` controls visibility. The toolbar, settings, hover hints and menus use a single window. These frames come from a desktop share between two browsers on one Windows PC. The left frame shows protection disabled. The right frame shows it enabled. The blue backdrop and moving white marker verify that video is updating.
+`Ctrl+B` controls visibility. The toolbar, settings and hover hints share a single window. The separate tray menu applies capture protection before it becomes visible. These frames come from a desktop share between two browsers on one Windows PC. The left frame shows protection disabled. The right frame shows it enabled. The blue backdrop and moving white marker verify that video is updating.
 
 ![Receiver view with the ASR menu visible on the left and just the test backdrop on the right](docs/windows/native/share-check.png)
 
