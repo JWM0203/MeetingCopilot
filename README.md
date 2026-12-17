@@ -32,7 +32,7 @@ Follow the transcript and translation on the left. Select a line to get a sugges
 | Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | Install, reinstall and uninstall verified |
 | Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
 | Intel Mac | [Intel ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | Run on macOS 15.4 |
-| Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | arm64 binaries and ad hoc signature checked. Hardware validation pending. |
+| Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | [Launched on a GitHub-hosted Apple silicon Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) and rendered 48 offline frames. Audio and sharing remain untested on this platform. |
 
 Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
 
@@ -62,7 +62,7 @@ Each build ran once to warm up, then five times in alternating order. Values are
 
 ### Build the native app from source
 
-These commands check out the RC1 tag. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
+These commands check out the RC1 tag. See [Development](#development) for the legacy Electron npm commands. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
 
 #### Windows x64 · PowerShell 7
 
@@ -97,7 +97,7 @@ git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/Meeti
 cd MeetingCopilot-rc1
 set -o pipefail
 log=$(mktemp)
-cargo test --locked --manifest-path native/Cargo.toml && \
+cargo test --release --locked --manifest-path native/Cargo.toml && \
   MC_OUTPUT="$PWD/release/native" bash native/build-macos.sh | tee "$log" && \
   open "$(tail -n 1 "$log")/MeetingCopilot.app"
 ```
@@ -394,6 +394,8 @@ Place [`onnx-community/whisper-large-v3-turbo-ONNX`](https://huggingface.co/onnx
 - The diagnostics report is built locally and contains no keys, transcripts or resume text — it is safe to paste into a public issue.
 
 ## Development
+
+The npm commands below target the legacy Electron app. For Rust, follow [Build the native app from source](#build-the-native-app-from-source).
 
 ```bash
 git clone https://github.com/JWM0203/MeetingCopilot.git

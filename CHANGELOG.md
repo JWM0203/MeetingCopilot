@@ -4,7 +4,7 @@
 
 ### 简体中文
 
-- 新增 Windows x64、macOS Intel 和 macOS Apple 芯片三种原生构建。Mac 需要 macOS 14.2 及以上。Apple 芯片构建通过架构与签名检查，尚未在 M 系列真机运行。
+- 新增 Windows x64、macOS Intel 和 macOS Apple 芯片三种原生构建。Mac 需要 macOS 14.2 及以上。Apple 芯片版已在 [GitHub 托管的 arm64 Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) 上启动并生成 48 帧离线演示。该平台的收音、云端转写和共享保护仍需实测。
 - 主窗口支持双语转写、点选发言生成回答、持续回答、资料库、框选提问、透明度、磨砂和专注模式。四种语音识别方式统一放在「音频」。云端使用无需 Python，选用本地推理时另行配置环境与模型。
 - 在「设置 → 其他」点键位并按组合键即可录入。按 Esc 取消，按退格键清除。保留原有配置，冲突时可重新录入。更换绑定保留托盘和菜单栏。
 - 盾牌可立即切换保护。Windows 托盘和 Mac 菜单栏提供窗口操作。隐身时 Mac 用户可以点 Dock 图标打开恢复菜单。请先用测试内容检查共享接收端。
@@ -12,7 +12,7 @@
 
 ### English
 
-- Native packages target Windows x64, Intel Macs and Apple silicon. macOS 14.2 or later is required. The Apple silicon binaries passed architecture and signature checks. Testing on Apple silicon hardware is pending.
+- Native packages target Windows x64, Intel Macs and Apple silicon. macOS 14.2 or later is required. The public Apple silicon build [launched on a GitHub-hosted arm64 Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) and rendered 48 offline frames. Audio, cloud transcription and capture protection still need testing on Apple silicon.
 - The meeting view supports bilingual transcripts, suggested and continuous replies, document retrieval, region capture, opacity, blur and focus mode. Audio contains all four transcription modes. Cloud use requires no Python. Local inference requires its own environment and models.
 - Click a binding under **Settings → More**, then press the keys. Esc cancels and Backspace clears a binding. Existing bindings remain readable. Registration conflicts preserve the previous shortcuts and changing bindings keeps the tray or menu bar available.
 - Toggle the shield immediately. Use the Windows tray or Mac menu bar for window actions. On a protected Mac, click the Dock icon to open the recovery menu. Check sharing with sample content on the receiving device.

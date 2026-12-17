@@ -32,7 +32,7 @@
 | Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | 已检查安装、覆盖安装和卸载 |
 | Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
 | Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | 已在 macOS 15.4 运行 |
-| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | 已检查 arm64 架构和临时签名，尚未在 M 芯片真机运行 |
+| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | 已在 [GitHub 的 Apple 芯片 Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) 上启动并生成 48 帧离线演示，未测收音与共享 |
 
 Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
 
@@ -62,7 +62,7 @@ Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，�
 
 ### 从源码部署原生版
 
-以下命令固定到 RC1 发布标签。新建一个工作目录，按自己的平台运行一段即可。已在同版本仓库根目录的用户可以跳过 `git clone` 和 `cd`。首次构建会下载 Rust 依赖，运行前请退出其他原生版实例。云端方案无需 npm、Node.js 或 Python。
+以下命令固定到 RC1 发布标签。旧版 Electron 的 npm 命令见[开发](#开发)。新建一个工作目录，按自己的平台运行一段即可。已在同版本仓库根目录的用户可以跳过 `git clone` 和 `cd`。首次构建会下载 Rust 依赖，运行前请退出其他原生版实例。云端方案无需 npm、Node.js 或 Python。
 
 #### Windows x64 · PowerShell 7
 
@@ -97,7 +97,7 @@ git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/Meeti
 cd MeetingCopilot-rc1
 set -o pipefail
 log=$(mktemp)
-cargo test --locked --manifest-path native/Cargo.toml && \
+cargo test --release --locked --manifest-path native/Cargo.toml && \
   MC_OUTPUT="$PWD/release/native" bash native/build-macos.sh | tee "$log" && \
   open "$(tail -n 1 "$log")/MeetingCopilot.app"
 ```
@@ -390,6 +390,8 @@ MOSS 是整段生成模型，不是原生流式 ASR。本应用会在一句话�
 - 诊断报告在本机生成，不含 Key、转写和简历内容，可以直接贴到公开 issue。
 
 ## 开发
+
+下面的 npm 命令用于旧版 Electron。构建 Rust 版请看[原生版命令行部署](#从源码部署原生版)。
 
 ```bash
 git clone https://github.com/JWM0203/MeetingCopilot.git
