@@ -38,14 +38,23 @@ In normal mode, **Test locally** shows input levels and active microphone proces
 
 </details>
 
+### If the transcript is blank
+
+1. **Prefs → Models → Test speech** runs the selected recognizer on a bundled voice saying “测试” or “Test”. The result appears only in settings. No input device opens. Cloud engines receive the sample and may charge for it. Use the endpoint and key for the same Bailian workspace.
+2. **Prefs → Audio → Test locally** checks the input meters on this computer. Play meeting audio and check the system meter, then speak and check the microphone meter. If the meeting uses headphones or external speakers, select the same output device here.
+
+**On start** defaults to **System audio**. Other apps using that output may also appear under **Them**. Choose **Mic only** for an in-person conversation or **System + mic** for both speakers. Save, then use Play or Space to start and pause. The mic icon and `M` independently toggle your voice, labeled **Me**. A cloud ASR engine receives audio from the enabled inputs.
+
+The transcript pane reports loading, connection and signal status. Local models may require an initial download. Pausing releases the devices. Already captured words may appear later. Open Audio from the status control to diagnose a silent or failed input.
+
 ### During a meeting
 
-1. Open the gear and choose an ASR engine under **Models** or **Audio**. For transcription alone, leave the answer model blank. Save changes, then start system audio and the microphone independently. Saving a new microphone while recording attempts a device switch. Restart the affected input yourself after disconnection, a capture failure or a change of ASR route.
+1. Open the gear and choose an ASR engine under **Models** or **Audio**. For transcription alone, leave the answer model blank. Choose the inputs you need and save. Saving a new microphone while recording attempts a device switch. Restart the affected input yourself after disconnection, a capture failure or a change of ASR route.
 2. Select an utterance or drag across lines to ask about a passage. The answer starts with a short lead. Choose **Full** for the rest. Press `F` to focus, `T` to translate or `/` to ask a follow-up. You can cancel a response during generation.
 3. Use the plus button to add a résumé or job description, or ask about a screen region. **Files** lets you select a library folder and narrow its scope for this meeting. Use the meeting menu to switch, rename, export, delete or undo deletion.
 4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click the shield to see the current state and change the next-launch preference. A small dot marks a pending change. Fully quit and reopen to apply it. Hiding and restoring the window leaves protection unchanged.
 
-**Microphone processing** starts with capture. Echo cancellation uses a local reference from the default output device even when meeting audio transcription is off. The reference is kept out of the recognition stream. Noise reduction and adaptive digital gain affect the microphone only and leave system volume unchanged. If the reference is unavailable, **Settings → Audio** shows the two remaining effects. Reopen the microphone after restoring the device.
+**Microphone processing** starts with capture. Echo cancellation uses a local reference from the selected output device even when system transcription is off. It uses the Windows default if no output was selected. The reference is kept out of the recognition stream. Noise reduction and adaptive digital gain affect the microphone only and leave system volume unchanged. If the reference is unavailable, **Settings → Audio** shows the two remaining effects. Reopen the microphone after restoring the device.
 
 **Share only the document window you intend to show.** In our same-PC test the recipient saw only the chosen document. Directly sharing MeetingCopilot briefly exposed the background before the image went black. System dialogs, input methods, tray items and other apps’ overlays may appear separately. Check the recipient’s view and a recording with harmless content before a meeting.
 
@@ -91,7 +100,7 @@ Run `MeetingCopilot.exe` in `release/native/<timestamp>/portable` with its neigh
 
 The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
 
-See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Cross-device meetings, sustained dual-input capture and production models still require validation.
+See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Bailian returned a transcript for a bundled sample. Cross-device meetings, sustained dual-input capture, live MiMo and production answers still need validation.
 
 ## 0.2.0-beta.2 — released November 2, 2026
 

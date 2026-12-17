@@ -6,22 +6,22 @@ Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `code
 
 | Area | Evidence | Limits |
 |---|---|---|
-| Rust | 53 default library tests and 32 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Eight opt-in tests cover Windows composition, real devices and model files. The local inference results below come from the earlier model checks. |
+| Rust | 66 default library tests and 35 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Nine opt-in tests cover Windows composition, real devices and model files. The table combines checks from this preview series. |
 | Windows | All 11 platform tests passed, including three opt-in tests. Covered display-affinity readback, glass changes, rectangle selection and cancellation, in-memory JPEG crop, shortcut validation, event wake-up, DPAPI rejection of malformed input and startup command quoting. | No sign-in registry edits. Real hotkey conflicts, mixed-DPI region drags and tray clicks still require a human test. |
-| Input and speech | Twenty-three default ASR tests passed. Local HTTP and WebSocket fixtures checked headers, task framing, end-of-stream flush, silence and error handling. Independent stop flags, resampling, startup failure and speech detection were exercised. | Physical device results are below. No paid provider requests were made. |
+| Input and speech | Thirty-four default ASR tests passed. Local HTTP and WebSocket fixtures checked headers, task framing, end-of-stream flush, silence and error handling. Independent stop flags, resampling, startup failure and speech detection were exercised. | See the device and paid Bailian sample checks below. MiMo requests were tested against a loopback fixture. |
 | Local speech inference | One opt-in test was run with each of four cached models. The bundled 1.38-second Chinese utterance was queued before the model loaded. The synthetic input ended and the production decoder drained the queue. All four returned “测试” with optional punctuation. | Paraformer also returned a partial. Paraformer, Fun-ASR-Nano and MOSS used CUDA. Whisper used a cached **large-v3** override with CPU INT8. The default **large-v3-turbo** checkpoint remains unverified. This is a smoke test, not an accuracy benchmark. |
 | Models and files | All 18 AI tests passed including one opt-in inference protocol check. Covered streaming, cancellation, proxy separation, provider errors, prompts, memo, prewarm, PDF/DOCX/text, scoped retrieval and index invalidation. | Provider tests used local fixtures. A synthetic ONNX model tested the embedding interface and normalization. E5 relevance remains unmeasured. |
 | Sessions | Tests cover optional legacy fields, malformed input, speaker separation, delayed results, cancellation, switching meetings, delete/undo, changing ASR providers before saving and retaining protection warnings. | Legacy credentials are entered again. Use a copy of the old sessions file. A new profile can coexist with the old app. |
-| Controls and setup | Tested slider dragging and release, all four presets with English and Chinese labels, the independent blur toggle, setup progress across restarts, saved test results, key changes, the 200-answer limit and cancellation of automatic translation changes. A catalog test compares all nine built-in role/endpoint/model triples with the original TypeScript directory. | A connection verdict only covers the tested settings. A saved timestamp is historical. No UI interactions sent paid traffic. |
-| Automatic language | Three Python tests covered confidence thresholds, missing evidence and explicit language. One Rust test covered stream independence, interim speech and the 1,200 ms threshold. An additional offline large-v3 test switched from “Test” to “测试” within one model process. | This is a two-clip check. Code-switching accuracy in live conversations and the default checkpoint remain open. |
-| Existing desktop | `npm run verify` passed with 567 tests, type checks and build. `npm run test:python` passed with eight tests. | These cover the Electron client and shared helpers. |
+| Controls and setup | Tested slider dragging and release, all four presets with English and Chinese labels, the independent blur toggle, setup progress across restarts, saved test results, key changes, the 200-answer limit and cancellation of automatic translation changes. A catalog test compares all nine built-in role/endpoint/model triples with the original TypeScript directory. | A connection verdict only covers the tested settings. A saved timestamp is historical. The explicit cloud speech sample may incur charges. |
+| Automatic language | Six Python tests covered language and cache selection. Three additional tests covered partial buffers, silence and adjacent utterances. One Rust test covered stream independence, interim speech and the 1,200 ms threshold. An additional offline large-v3 test switched from “Test” to “测试” within one model process. | This is a two-clip check. Code-switching accuracy in live conversations and the default checkpoint remain open. |
+| Existing desktop | `npm run verify` passed with 567 tests, type checks and build. `npm run test:python` passed with ten tests. | These cover the Electron client and shared helpers. |
 | Packaging | The unsigned preview was installed twice in an isolated path containing spaces and Chinese characters. All nine payload files matched the ZIP. The installed program launched on a temporary profile. Uninstall preserved an unrelated file. | The `/SMOKE` mode skips Start menu and uninstall registry integration. Reinstalling the same build does not certify upgrades from another version. |
 
 ## Local build measurements
 
-The x64 preview installer measured 3,741,919 bytes (3.57 MiB), the portable ZIP 4,956,493 bytes (4.73 MiB), and the application executable 10,841,088 bytes (10.34 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
+The x64 preview installer measured 3,760,491 bytes (3.59 MiB), the portable ZIP 5,012,987 bytes (4.78 MiB), and the application executable 10,994,688 bytes (10.49 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
 
-One normal-mode launch used an empty isolated profile with setup completed, protection enabled and global shortcuts disabled. A visible window was detected after 273 ms. Three four-second idle samples showed a 138.9 MiB working set, 170.1 MiB private bytes and no child processes. A visible window does not establish readiness for input or model inference. These observations do not establish a performance improvement over the legacy client.
+An earlier normal-mode launch used an empty isolated profile with setup completed, protection enabled and global shortcuts disabled. A visible window was detected after 273 ms. Three four-second idle samples showed a 138.9 MiB working set, 170.1 MiB private bytes and no child processes. A visible window does not establish readiness for input or model inference. These observations do not establish a performance improvement over the legacy client.
 
 The Windows preview workflow covers formatting, Clippy, Python language selection, default Rust tests and the portable payload. Its hosted run is outstanding. Local installation and composition tests require an interactive Windows session.
 
@@ -33,9 +33,22 @@ The fixture also started a fresh setup, navigated from Plan to Models and saved 
 
 The [side-by-side comparison](comparison.png) pairs the approved HTML prototype on the left with a native framebuffer on the right at matched size. The [feature audit in Chinese](PARITY.zh-CN.md) lists remaining differences and release checks by task.
 
+## Transcription in the packaged application
+
+All live input tests used local inference, isolated profiles, disabled cloud credentials and short bundled speech. No real input was sent to a cloud provider. These checks were performed across local preview builds on the same machine.
+
+| Check | Observed outcome |
+|---|---|
+| System audio | Low-level playback through the Windows default output reached WASAPI loopback, the cached Paraformer model, the visible transcript and the meeting history as “对方 · 测试” before pause. After pause and restart a second short phrase survived an immediate pause during cold startup. |
+| English | On the English UI with the cached Whisper large-v3 override, playback of the English clip appeared as “Them · Test”. The new-meeting title remained in English after the first result. |
+| Mic only and combined | In Mic only mode the physical mic meter responded with the system switch off. With both streams open, one playback produced only the system result. A later dual cold-start run returned the system phrase plus one unrelated microphone result. Its source is unknown. No microphone audio was retained. This needs a controlled near-end and far-end test before release. A separate injected near-end fixture passed through the production microphone processor with a silent reference, then the cached decoder, returning “测试” tagged as the local speaker after immediate pause. This does not establish live near-end voice quality. |
+| Local sample | In Models, Test speech returned the expected Chinese words for Paraformer, Fun-ASR-Nano, MOSS and Whisper large-v3. No trial created a sessions file. On this machine a cold Nano trial took roughly 48 s. |
+| Cloud sample | Real Bailian fun-asr-realtime returned “测试” with optional punctuation using a matching workspace endpoint and key. Verified both the decoder and the packaged Test speech control. Only the bundled sample was sent. No credentials, endpoint identifiers or meeting content are included in this report. |
+| Stream and HTTP fixtures | Delayed final messages were consumed while input was stalled. Silent streams stayed closed. Tests covered idle closure, reopening, failed handshakes, language selection, segment WAV payloads and empty replies. The MiMo service itself was not called. |
+
 ## Microphone signal path
 
-The microphone now uses [Sonora 0.3.0](https://docs.rs/crate/sonora/0.3.0) in the Rust capture worker. Both the meter and recognition receive the same processed 10 ms, 16 kHz mono blocks. A private WASAPI reference from the default render endpoint feeds the echo canceller even with system transcription off. The processor bounds queued reference audio to 100 ms. Reference loss drains the partial block, keeps noise suppression and adaptive digital gain active and changes the status in Audio. The reference has no transcription destination. Stop and reopen the mic after restoring the playback device. This path leaves the system input and playback levels unchanged.
+The microphone now uses [Sonora 0.3.0](https://docs.rs/crate/sonora/0.3.0) in the Rust capture worker. Both the meter and recognition receive the same processed 10 ms, 16 kHz mono blocks. A private WASAPI reference from the selected render endpoint (Windows default when unspecified) feeds the echo canceller even with system transcription off. The processor bounds queued reference audio to 100 ms. Reference loss drains the partial block, keeps noise suppression and adaptive digital gain active and changes the status in Audio. The reference has no transcription destination. Stop and reopen the mic after restoring the playback device. This path leaves the system input and playback levels unchanged.
 
 | Check | Measurement and boundary |
 |---|---|
@@ -92,7 +105,7 @@ $exe = Join-Path $package.FullName 'portable/MeetingCopilot.exe'
 & $exe --demo
 ```
 
-Close the demo before running the interactive checks. The smoke harness needs Python with pywin32. The recording script needs FFmpeg and ffprobe. It replaces the README assets from 41 application-rendered frames.
+Close the demo before running the interactive checks. The smoke harness needs Python with pywin32. On an unattended test desktop, pass `--position-pointer` to the window test or `-PositionPointer` to the package test if synthetic clicks miss. This temporarily moves the mouse over each verified test control and restores its prior position unless it moved again. These options were used to verify the persisted shield setting and compositor on this build. The recording script needs FFmpeg and ffprobe. It replaces the README assets from 41 application-rendered frames.
 
 ```powershell
 $python = 'C:/ProgramData/miniconda3/python.exe'
@@ -100,6 +113,8 @@ $python = 'C:/ProgramData/miniconda3/python.exe'
 & $python ./native/test-window.py $exe --check-compositor
 ./native/record-demo.ps1 -Executable $exe
 ```
+
+For an additional packaged decoder check, install psutil and cache Chinese Paraformer in the configured FunASR environment. Stop any manually managed streaming server on port 10097 first. Run `& $python ./native/test-window.py $exe --check-local-asr --position-pointer` on a dedicated desktop. The extra step opens Models, runs the bundled utterance, checks the saved verdict and ensures no meeting history was created. It uses no audio device.
 
 The local video check needs installed Chrome and Edge, Playwright, pywin32, NumPy, OpenCV and an FFmpeg build with `ddagrab` and libx264. Use an isolated single-display test session without personal content or notifications. It opens a browser with automatic source selection, creates temporary application profiles, registers F24 for the monitor test and stores recordings locally. Close other overlays and leave the pointer outside the test area. Check the protection-off control, every receiver replay and the paired desktop recording. A direct app-window run intentionally reports any backing exposure separately from content leaks.
 
@@ -132,6 +147,8 @@ foreach ($model in 'paraformer-zh-streaming','fun-asr-nano','moss-transcribe-dia
     if ($LASTEXITCODE) { throw "Failed local check for $model" }
 }
 & 'C:/ProgramData/miniconda3/python.exe' -B native/src/asr/test_whisper_language.py
+& 'C:/ProgramData/miniconda3/python.exe' -B native/src/asr/test_local_sidecar.py
+cargo test --locked --manifest-path native/Cargo.toml --lib cached_near_end_speech -- --ignored
 cargo test --locked --manifest-path native/Cargo.toml --lib asr::tests::cached_whisper_auto -- --ignored
 cargo test --locked --manifest-path native/Cargo.toml --lib ai::embed::tests::offline_embedding_protocol -- --ignored
 ```
@@ -139,6 +156,6 @@ cargo test --locked --manifest-path native/Cargo.toml --lib ai::embed::tests::of
 ## Remaining release checks
 
 - Run a long call with a browser and a native meeting client. Test independent microphone and loopback stop, restart, starvation, unplugging, Bluetooth route changes, permissions and the final sentence on exit.
-- Check both live cloud speech routes, real provider streaming, screenshots, cancellation, translation, proxy settings, E5 quality and the default Whisper model using non-sensitive fixtures. Verify network destinations and charges before enabling real services.
+- Check long-running Bailian streaming, live MiMo segments, screenshots, cancellation, translation, proxy settings, E5 quality and the default Whisper model using non-sensitive fixtures. Verify network destinations and charges before enabling real services.
 - Validate receiver-side capture as described above. Check a clean install, upgrade, rollback, uninstall, login startup and unsigned installer warnings on a separate profile. Record sustained memory, CPU and latency on the same workload before making performance claims.
 - Keep the original release and macOS implementation in place until these checks pass.
