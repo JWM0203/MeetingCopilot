@@ -34,7 +34,7 @@ These animations come from the Rust app's offline demo. It uses a fictional meet
 
 On first launch choose a plan, configure models, check audio and review your choices. Start with Bailian plus DeepSeek, MiMo, transcription only, local speech or custom settings. **Save for later** resumes at the same step on the next launch. **Settings → More** lets you run setup again.
 
-In normal mode, **Test locally** only checks input levels. Connection tests use sample requests and cloud providers may charge for them. Save to retain each service's latest test time and outcome. Changing a service address clears its key field. When both MiMo slots use the official endpoint, you can explicitly copy the speech key into an empty text key field.
+In normal mode, **Test locally** shows input levels and active microphone processing without sending speech to ASR. Connection tests use sample requests and cloud providers may charge for them. Save to keep the latest result, timing and troubleshooting tips for each service. Copied diagnostics omit keys, request IDs and raw provider responses. Changing a service address clears its key field. When both MiMo slots use the official endpoint, you can explicitly copy the speech key into an empty text key field.
 
 </details>
 
@@ -45,7 +45,13 @@ In normal mode, **Test locally** only checks input levels. Connection tests use 
 3. Use the plus button to add a résumé or job description, or ask about a screen region. **Files** lets you select a library folder and narrow its scope for this meeting. Use the meeting menu to switch, rename, export, delete or undo deletion.
 4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click the shield to see the current state and change the next-launch preference. A small dot marks a pending change. Fully quit and reopen to apply it. Hiding and restoring the window leaves protection unchanged.
 
-The toolbar, settings and application menus share the main window. `Ctrl+B` controls visibility independently. File dialogs, input methods, tray elements and meeting software can use their own windows. Before sharing sensitive material, verify the receiver's view and a recorded replay with harmless content, including hover states, drop-downs and region selection.
+**Microphone processing** starts with capture. Echo cancellation uses a local reference from the default output device even when meeting audio transcription is off. The reference is kept out of the recognition stream. Noise reduction and adaptive digital gain affect the microphone only and leave system volume unchanged. If the reference is unavailable, **Settings → Audio** shows the two remaining effects. Reopen the microphone after restoring the device.
+
+**Share only the document window you intend to show.** In our same-PC test the recipient saw only the chosen document. Directly sharing MeetingCopilot briefly exposed the background before the image went black. System dialogs, input methods, tray items and other apps’ overlays may appear separately. Check the recipient’s view and a recording with harmless content before a meeting.
+
+`Ctrl+B` controls visibility. The toolbar, settings, hover hints and menus use a single window. These frames come from a desktop share between two browsers on one Windows PC. The left frame shows protection disabled. The right frame shows it enabled. The blue backdrop and moving white marker verify that video is updating.
+
+![Receiver view with the ASR menu visible on the left and just the test backdrop on the right](docs/windows/native/share-check.png)
 
 <details>
 <summary>Watch opacity and theme changes</summary>
@@ -85,7 +91,7 @@ Run `MeetingCopilot.exe` in `release/native/<timestamp>/portable` with its neigh
 
 The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
 
-See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Live meeting capture, physical dual-input behavior and production model integrations still require release validation.
+See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Cross-device meetings, sustained dual-input capture and production models still require validation.
 
 ## 0.2.0-beta.2 — released November 2, 2026
 
