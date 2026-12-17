@@ -101,8 +101,12 @@ impl<'a> Source<'a> {
         match self {
             Self::Microphone("") => host.default_input_device().ok_or_else(|| MISSING.into()),
             Self::Playback("") => host.default_output_device().ok_or_else(|| MISSING.into()),
-            Self::Microphone(name) => selected(endpoints(true)?, name).map(Into::into),
-            Self::Playback(name) => selected(endpoints(false)?, name).map(Into::into),
+            Self::Microphone(name) | Self::Playback(name) => {
+                let device = selected(endpoints(matches!(self, Self::Microphone(_)))?, name)?;
+                #[cfg(windows)]
+                let device = device.into();
+                Ok(device)
+            }
         }
     }
 }
