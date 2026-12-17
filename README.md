@@ -23,7 +23,7 @@ Built and run on an Intel MacBook Pro with macOS 15.4. The preview requires macO
 
 ![Native Mac meeting view, audio settings, shortcuts and English replies](docs/macos/native/meeting.gif)
 
-The animation uses the fictional meeting built into the app. Click the eye icon or press `Control + Option + B` to hide the window. Restore it from the waveform in the menu bar. **Share only the intended window. The Mac client cannot guarantee invisibility in recordings or full desktop shares.**
+The animation uses a fictional meeting. Toggle the shield in the toolbar to change capture protection immediately. Press `Control + Option + B` to hide or restore the window on your own desktop. **Recording and sharing apps vary. Check the receiving screen with harmless content and share only the intended window.**
 
 [Build, test and audio setup](docs/macos/native/README.md) · [中文](docs/macos/native/README.zh-CN.md)
 

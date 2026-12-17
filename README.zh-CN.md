@@ -23,7 +23,7 @@
 
 ![Mac 原生版的双栏会议、音频设置、快捷键和英文回答](docs/macos/native/meeting.gif)
 
-动图使用程序内置的虚构会议。点眼睛图标或按 `Control + Option + B` 隐藏窗口，从菜单栏声波图标恢复。**共享时请只选需要展示的窗口。macOS 版无法保证在整屏共享或录屏时隐身。**
+动图采用虚构会议。点顶部盾牌可立即开启或关闭隐身。按 `Control + Option + B` 可将窗口从自己桌面一起隐藏，再按一次恢复。**录屏和共享软件的支持情况不同。请先用测试内容检查接收端，优先只共享目标窗口。**
 
 [构建、两路收音与实测范围](docs/macos/native/README.zh-CN.md) · [English](docs/macos/native/README.md)
 

@@ -13,6 +13,8 @@ mod device_preview;
 mod files;
 mod menu;
 mod paint;
+#[cfg(target_os = "macos")]
+mod provider_import;
 mod render;
 mod settings;
 mod setup;
@@ -49,6 +51,10 @@ fn launch() -> Result<(), String> {
         file.try_lock().map_err(|_| msg)?;
         Some(file)
     };
+    #[cfg(target_os = "macos")]
+    if !demo && args.iter().any(|s| s == "--import-meeting-providers") {
+        return provider_import::run();
+    }
     let record = if demo {
         args.windows(2)
             .find(|a| a[0] == "--record")
@@ -102,7 +108,7 @@ fn launch() -> Result<(), String> {
 fn main() {
     if let Err(e) = launch() {
         eprintln!("{e}");
-        if !std::env::args_os().any(|a| a == "--record") {
+        if !std::env::args_os().any(|a| a == "--record" || a == "--import-meeting-providers") {
             rfd::MessageDialog::new()
                 .set_title("MeetingCopilot")
                 .set_description(e)

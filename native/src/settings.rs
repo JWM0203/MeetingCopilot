@@ -949,16 +949,7 @@ impl Desk {
             Page::Files => self.files(ui, p, en),
             Page::Other => {
                 title(ui, p, t("共享与录屏", "Sharing and recording"));
-                if cfg!(target_os = "macos") {
-                    subtle(
-                        ui,
-                        p,
-                        t(
-                            "共享时请只选目标窗口。点眼睛图标可隐藏本窗口。",
-                            "Share only the intended window. Use the eye icon to hide this window.",
-                        ),
-                    );
-                } else {
+                {
                     let mut on = self.protected == Some(true);
                     toggle(ui, p, t("隐身模式", "Capture protection"), &mut on);
                     if on != (self.protected == Some(true)) {
@@ -974,6 +965,8 @@ impl Desk {
                                 "保护未确认，请暂停共享。",
                                 "Protection unconfirmed. Pause sharing.",
                             )
+                        } else if cfg!(target_os = "macos") {
+                            t("部分录屏方式仍可见。请在接收端确认，必要时只共享目标窗口。","Some recorders can still see this window. Check the receiver’s view or share a specific window.")
                         } else {
                             t(
                                 "立即生效。共享时请从接收端确认。",

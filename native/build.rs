@@ -5,6 +5,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=macos/Bridge.swift");
     println!("cargo:rerun-if-changed=macos/Audio.swift");
+    println!("cargo:rerun-if-changed=macos/Protection.swift");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
@@ -32,6 +33,7 @@ fn main() {
             "@rpath/libMeetingBridge.dylib",
             "macos/Bridge.swift",
             "macos/Audio.swift",
+            "macos/Protection.swift",
             "-o",
         ])
         .arg(&lib)

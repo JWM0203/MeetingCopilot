@@ -29,10 +29,11 @@ public func glass(_ raw: UnsafeMutableRawPointer, _ on: Bool) {
     guard let window = view(raw).window, let content = window.contentView else { return }
     window.backgroundColor = .clear
     window.isOpaque = false
-    window.hasShadow = true
+    window.hasShadow = protectedSurface == nil
+    if protectedSurface != nil {resumeMaterial=on}
     window.titleVisibility = .hidden
     // Place the effect behind the OpenGL surface rather than over the controls.
-    if !on {
+    if !on || protectedSurface != nil {
         // AppKit may retain the detached view until its autorelease pool drains.
         material?.removeFromSuperview()
         material = nil
@@ -57,6 +58,7 @@ public func outline(_ raw: UnsafeMutableRawPointer) -> Bool {
     v.layer?.cornerRadius = 12
     v.layer?.masksToBounds = true
     material?.frame = v.frame
+    protectedSurface?.resize()
     return true
 }
 
@@ -181,4 +183,30 @@ public func checkMicPermission()->Bool {
     app.setActivationPolicy(.regular)
     app.activate(ignoringOtherApps:true)
     return requestMicrophoneForCheck()
+}
+
+private var resumeMaterial = false
+@_cdecl("mc_shield")
+public func shield(_ raw:UnsafeMutableRawPointer,_ mode:Int32)->Int32 {
+    guard let w=view(raw).window, let v=w.contentView else{return -1}
+    if mode==1 {
+        if protectedSurface == nil {resumeMaterial = material != nil}
+        // macOS 15.4 can keep .none even after setting .readOnly again.
+        // Only the removable video layer owns protected content.
+        w.hasShadow=false
+        glass(raw,false)
+        protectedSurface=ProtectedSurface(v)
+        w.hasShadow=false
+    } else if mode==0 && protectedSurface != nil {
+        protectedSurface=nil
+        glass(raw,resumeMaterial)
+    }
+    if let layer=protectedSurface {
+        if !layer.ready {
+            layer.invalidate()
+            return -1
+        }
+        return 1
+    }
+    return 0
 }

@@ -11,14 +11,16 @@ The Mac app rendered this animation using fictional dialogue, scripted answers a
 1. Open MeetingCopilot.app and select devices under **Settings → Audio → Input devices**. System audio comes from the selected playback device. Your voice comes from the selected microphone. Restart the input after switching the default headset.
 2. Play a short clip and speak to check the two meters. macOS may ask separately for microphone and system audio access. Echo cancellation also uses playback as a reference. Check **Microphone** and **Screen & System Audio Recording** in **System Settings → Privacy & Security**. Start the meters again after granting access. Reopen the app if macOS requests it.
 3. Choose streaming or segmented transcription in **Audio → Speech recognition**. Both support cloud and local options. For cloud services, enter the provider key. For local recognition, install the chosen model dependencies and enter the absolute path to the Python interpreter. Try the bundled speech sample before starting live capture. A cloud test sends the sample to the selected service and may incur charges.
-4. Configure text answers, translation and vision in **Models**. The app does not copy keys or meetings from Windows. Startup update checks are off by default. Checks look for native packages matching the current Mac architecture.
+4. Choose text and vision providers in **Models**. Translation and replies share the text provider. DeepSeek translations disable thinking. Use the icon beside the live transcript for bilingual text. Select a finalized line for a suggested reply or enable continuous answers. Enable translation and continuous answers again after relaunch. The app does not automatically read Windows credentials or meetings.
 5. Use the menu bar waveform to show or hide the window, open settings or audio, or quit. The default global shortcuts are `Control + Option + B` for visibility and `Control + Option + S` for area selection. Press `Command + ,` in the app for settings.
 
 ## Sharing and storage
 
-The eye icon hides the whole window, including your own view. A visible Mac window may appear in recordings and screen shares. Share only the intended window and check the receiver’s view. See Apple’s [window sharing note](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) and [system audio permission guide](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps).
+Toggle the shield in the toolbar or go to **Settings → More → Capture protection**. A check indicates the protected layer is active. A slash indicates it is off. While active, the app suspends background blur and window shadows. If the layer fails, the app clears the ordinary surface and shows only a recovery action. Stop sharing before restoring the meeting. The menu bar, system dialogs and input method windows may remain visible.
 
-Data lives in `~/Library/Application Support/MeetingCopilotNative/`. The settings and document index use AES-GCM with a key in the login Keychain. Meeting history is stored locally in plain text in `sessions.json`. Keep this directory private.
+Use the visibility shortcut to hide the window locally too. Test the receiver and a recording with harmless content before each meeting. Prefer sharing a specific window. See Apple’s [protected video layer](https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer), [legacy window sharing API](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) and [system audio permission guide](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps).
+
+Data lives in `~/Library/Application Support/MeetingCopilotNative/`. The settings and document index use AES-GCM with a key in the login Keychain. Meeting history is stored locally in plain text in `sessions.json`. Keep this directory private. A change of ad hoc signature can cause macOS to ask for the login Keychain password again. Enter it only in the macOS dialog.
 
 ## Build locally
 
@@ -40,18 +42,32 @@ From `native` in an interactive Mac login, run the following commands. The test 
 ```bash
 work="$(mktemp -d)"
 cat macos/Bridge.swift tests/mac-surface.swift > "$work/main.swift"
-xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.2" "$work/main.swift" macos/Audio.swift -o "$work/test-ui"
+xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.2" "$work/main.swift" macos/Audio.swift macos/Protection.swift -o "$work/test-ui"
 "$work/test-ui"
 ```
 
 For an app in the user Applications folder, run `open -n -W ~/Applications/MeetingCopilot.app --args --demo --record "$work/frames"` to save 41 offline interface frames. Use the Audio page for real device checks. When using remote desktop, confirm the chosen Mac input can hear you. The remote computer may not forward its microphone.
 
+### Recheck capture protection and speech
+
+From `native`, use cached Rust dependencies and the macOS Tingting voice. The build synthesizes a short phrase. The default run checks six frames using a fictional meeting without playing sound, recording audio or contacting a provider.
+
+```bash
+out="$(mktemp -d)"
+bash tests/macos/build.sh "$out"
+bash tests/macos/run.sh "$out"
+```
+
+The separate test app requires both `MC_QA_PAID=fixture-only` and `--paid-audio` for paid tests. Supply a provider pair through a private pipe. `player` takes the synthetic player’s own mix. `device` and `mixdown` capture only that process with Core Audio. They never switch to the mixer on failure. All modes disable the microphone. The test app needs its own system audio authorization. Keep keys out of command lines, screenshots and the repository.
+
 ## Verification
 
-- On Intel Mac, 109 automated tests passed and 6 were skipped. The ZIP was extracted and verified. The installed app launched with a main window and menu bar item and rendered all 41 offline demo frames. On Windows, 118 regression tests passed and 10 were skipped.
+- On Intel Mac, 111 automated tests passed and 6 were skipped. The ZIP was extracted and verified. The installed app launched with a main window and menu bar item and rendered all 41 offline demo frames. On Windows, 118 regression tests passed and 10 were skipped.
 - A separate AppKit check covered hiding and restoring the window, corners, rapid blur toggles, menu actions in both languages and 19 system symbols.
 - A single 1.38-second low-volume fixture yielded 477 system packets and 641 microphone packets with an echo reference. After the blur fix a second check without playback yielded 642 mic packets and no system packets. Both mic levels were below the meter activity threshold. Both meters started and stopped in the installed app. No device audio was saved, uploaded or sent to a recognizer.
 - Three extra tests used bundled speech with Whisper Base in an isolated runtime. The processed microphone fixture produced “測試”, the system fixture produced “测试”, and automatic language selection produced “Test” and “測試”. Selecting **Local Whisper → Test speech** in the installed app displayed “测试”. The ZIP omits the test model and Python environment.
 - In simulation, steady noise fell by 9.56 dB, quiet speech rose by 8.77 dB, and adding echo cancellation to noise suppression and gain control reduced simulated echo by a further 60.22 dB. These numbers describe fixed fixtures. Real room performance still needs validation.
 - The Rust 1.95 compiler crashed intermittently during builds. Reducing parallelism allowed the build to finish. The Python resource tracker warned about semaphore cleanup on exit in some standalone model tests.
-- Apple Silicon, long meetings, live speech through to on-screen text, cloud recognition, receiver-side sharing, login items and distribution installs still need separate validation.
+- In two UU receiver checks with a fictional meeting, the meeting window and settings drawer disappeared under protection and returned afterward. Each of the three protected frames had zero colored pixels in the ordinary framebuffer. System dialogs remained visible. This result is specific to the tested UU environment.
+- Synthetic questions in Mandarin and English reached live Bailian streaming recognition, DeepSeek translation in both directions and automatic replies using an isolated player mix with the microphone disabled. Two command-line, process-only Core Audio checks returned packets without a transcript. One measured a zero peak. The output was muted and the cause remains undetermined. Playback from a meeting app through the installed client still needs verification.
+- Apple Silicon, long meetings, live speech, other sharing and recording clients, login items and distribution installs still need separate validation.

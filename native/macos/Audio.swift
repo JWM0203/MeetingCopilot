@@ -39,14 +39,19 @@ private func outputUID(_ selected:String)->String? {
     return stringProperty(output,kAudioDevicePropertyDeviceUID)
 }
 public typealias AudioSink = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<Float>?, Int, UInt32)->Void
-private final class SystemInput {
+final class SystemInput {
     private var tap:AudioObjectID=0
     private var device:AudioObjectID=0
     private var proc:AudioDeviceIOProcID?
     private let queue=DispatchQueue(label:"MeetingCopilot.output",qos:.userInteractive)
     func open(_ choice:String, _ context:UnsafeMutableRawPointer, _ sink:@escaping AudioSink)->Bool {
         guard let uid=outputUID(choice) else {return false}
+        #if MC_FIXTURE
+        // The integration runner must never see other processes, even on failure.
+        guard let desc=fixtureTap(uid) else{return false}
+        #else
         let desc=CATapDescription(excludingProcesses:[],deviceUID:uid,stream:0)
+        #endif
         desc.name="MeetingCopilot"
         desc.isPrivate=true
         desc.muteBehavior = .unmuted
@@ -104,6 +109,7 @@ private final class SystemInput {
         if tap != 0 {AudioHardwareDestroyProcessTap(tap)}
     }
 }
+#if !MC_FIXTURE
 @_cdecl("mc_system_start")
 public func startSystem(_ choice:UnsafePointer<CChar>, _ context:UnsafeMutableRawPointer,
                         _ sink:@escaping AudioSink)->UnsafeMutableRawPointer? {
@@ -136,3 +142,4 @@ func requestMicrophoneForCheck()->Bool {
     }
     return AVCaptureDevice.authorizationStatus(for:.audio) == .authorized
 }
+#endif

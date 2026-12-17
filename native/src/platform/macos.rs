@@ -1,5 +1,4 @@
-//! AppKit surfaces are owned by the eframe main thread. No capture
-//! exclusion is advertised on macOS. Order the window out via Hide instead.
+//! AppKit surfaces are owned by the eframe main thread. Capture behavior depends on the recording client.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use global_hotkey::{
     hotkey::{HotKey, Modifiers},
@@ -51,14 +50,32 @@ pub fn digest(bytes: &[u8]) -> [u8; 32] {
     unsafe { mc_digest(bytes.as_ptr(), bytes.len(), d.as_mut_ptr()) }
     d
 }
-pub fn protected(_: isize) -> Option<bool> {
-    Some(false)
+unsafe extern "C" {
+    fn mc_shield(view: isize, mode: i32) -> i32;
+    fn mc_present(view: isize, w: i32, h: i32);
 }
-pub fn protect(_: isize, enabled: bool) -> Result<bool, String> {
-    if enabled {
-        return Err("请仅共享目标窗口 · Share only the intended window".into());
+fn protection_state(view: isize, mode: i32) -> Option<bool> {
+    if view == 0 {
+        return None;
     }
-    Ok(false)
+    match unsafe { mc_shield(view, mode) } {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+pub fn protected(view: isize) -> Option<bool> {
+    protection_state(view, -1)
+}
+pub fn protect(view: isize, enabled: bool) -> Result<bool, String> {
+    protection_state(view, i32::from(enabled))
+        .filter(|&state| state == enabled)
+        .ok_or_else(|| "窗口保护未确认，请暂停共享 · Protection unconfirmed. Pause sharing.".into())
+}
+pub fn present_protected(view: isize, w: i32, h: i32) {
+    if view != 0 && w > 0 && h > 0 {
+        unsafe { mc_present(view, w, h) }
+    }
 }
 pub fn cloak(view: isize, hidden: bool) -> bool {
     view != 0 && unsafe { mc_visibility(view, hidden) }

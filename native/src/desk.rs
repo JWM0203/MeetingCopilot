@@ -177,9 +177,6 @@ impl Desk {
         if demo {
             showcase::sample(&mut cfg, &mut book)
         }
-        if cfg!(target_os = "macos") {
-            cfg.stealth = false;
-        }
         let protected = if demo {
             Some(false)
         } else {

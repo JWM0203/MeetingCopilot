@@ -549,7 +549,18 @@ impl Book {
 fn atomic(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("partial");
+    #[cfg(not(target_os = "macos"))]
     let mut file = fs::File::create(&tmp)?;
+    #[cfg(target_os = "macos")]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?
+    };
     file.write_all(content)?;
     file.sync_all()?;
     drop(file);

@@ -32,6 +32,23 @@ impl eframe::App for Desk {
         } else {
             self.view().light
         };
+        #[cfg(target_os = "macos")]
+        if !self.demo && self.requested_protection && self.protected != Some(true) {
+            // Never draw the meeting into the ordinary surface on a failed frame.
+            // Render only a recovery action. Require an explicit click to go back.
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.centered_and_justified(|ui| {
+                    if ui.button(self.t(
+                        "保护不可用。请先停止共享，再点此关闭隐身并恢复窗口。",
+                        "Protection unavailable. Stop sharing, then click to turn it off and restore.",
+                    )).clicked() {
+                        self.set_protection(false);
+                    }
+                });
+            });
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        }
         self.keys(ctx, light);
         let blur = self.view().frost && self.view().alpha < 100;
         if !self.demo && self.glass != Some(blur) {
@@ -196,6 +213,20 @@ impl eframe::App for Desk {
                     }
                 }
             });
+        #[cfg(target_os = "macos")]
+        if !self.demo && self.requested_protection {
+            // Last pass, after drawers, inline tooltips and overlays.
+            let view = self.hwnd;
+            ctx.debug_painter().add(egui::PaintCallback {
+                rect: ctx.screen_rect(),
+                callback: std::sync::Arc::new(eframe::egui_glow::CallbackFn::new(
+                    move |info, _| {
+                        let [w, h] = info.screen_size_px;
+                        platform::present_protected(view, w as i32, h as i32);
+                    },
+                )),
+            });
+        }
         // Window input and tray commands wake the event loop independently.
         // Poll slow background work without keeping an idle window animated.
         let delay =
@@ -655,13 +686,6 @@ impl Desk {
         }
     }
     fn shield(&mut self, ui: &mut Ui, p: Palette, rect: Rect) {
-        if cfg!(target_os = "macos") {
-            if icon(ui, "hide-window", rect, "\u{e890}", p, false) {
-                self.menu = None;
-                self.hide(ui.ctx(), true);
-            }
-            return;
-        }
         let on = self.protected == Some(true);
         let tint = match self.protected {
             _ if self.demo => p.text,

@@ -1,5 +1,6 @@
 // AppKit smoke test. Append to Bridge.swift in a temporary main.swift, then
-// compile with Audio.swift. Requires an interactive login, no device access.
+// compile with Audio.swift and Protection.swift. Requires an interactive login, no device access.
+import OpenGL.GL3
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
 let window = NSWindow(contentRect:NSRect(x:0,y:0,width:320,height:200),
@@ -14,6 +15,38 @@ precondition(visibility(raw,true))
 precondition(window.ignoresMouseEvents && window.alphaValue == 0)
 precondition(visibility(raw,false))
 precondition(!window.ignoresMouseEvents && window.alphaValue == 1)
+let attributes:[NSOpenGLPixelFormatAttribute] = [UInt32(NSOpenGLPFADoubleBuffer),0]
+guard let pf=NSOpenGLPixelFormat(attributes:attributes), let gl=NSOpenGLContext(format:pf,share:nil) else{exit(2)}
+gl.view=content
+gl.makeCurrentContext()
+let initialSharing = window.sharingType
+for cycle in 1...2 {
+    guard shield(raw,1)==1, !window.hasShadow, material==nil, window.sharingType == initialSharing else{print("shield on failed");exit(3)}
+    for _ in 0...5 {
+        glClearColor(0.2,0.75,0.5,1)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        present(raw,320,200)
+        var pixel=[UInt8](repeating:255,count:4)
+        glReadPixels(10,10,1,1,GLenum(GL_RGBA),GLenum(GL_UNSIGNED_BYTE),&pixel)
+        gl.flushBuffer()
+        RunLoop.current.run(until:Date().addingTimeInterval(0.07))
+        guard pixel[0...2].allSatisfy({$0==0}) else{print("clear failed",pixel);exit(4)}
+    }
+    let video=protectedSurface!.video
+    print("cycle", cycle,"readback",shield(raw,-1),"status",video.sampleBufferRenderer.status.rawValue,"obscured",video.isOutputObscuredDueToInsufficientExternalProtection)
+    guard video.sampleBufferRenderer.status == .rendering,shield(raw,-1)==1 else{print("render failed");exit(5)}
+    if cycle == 2 {
+        protectedSurface?.invalidate()
+        glClearColor(1,0,0,1)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        present(raw,320,200)
+        var pixel=[UInt8](repeating:255,count:4)
+        glReadPixels(1,1,1,1,GLenum(GL_RGBA),GLenum(GL_UNSIGNED_BYTE),&pixel)
+        guard shield(raw,-1) == -1,pixel[0]==0 else{print("unsafe fallback");exit(7)}
+    }
+    guard shield(raw,0)==0,window.sharingType == initialSharing,window.hasShadow,material != nil,protectedSurface == nil else{print("restore failed",shield(raw,-1),window.hasShadow,material != nil,protectedSurface == nil,window.sharingType.rawValue,resumeMaterial);exit(6)}
+}
+gl.clearDrawable()
 window.orderOut(nil)
 glass(raw,false)
 precondition(material?.superview == nil)
