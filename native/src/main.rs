@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, RichText, Sense,
     Stroke, Ui, ViewportCommand as Cmd,
@@ -6,6 +6,8 @@ use eframe::egui::{
 use meeting_copilot_native::{ai, asr, data::*, platform};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 mod appearance;
+#[cfg(target_os = "macos")]
+mod check_levels;
 mod desk;
 mod device_preview;
 mod files;
@@ -22,17 +24,30 @@ use paint::*;
 fn launch() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().collect();
     let demo = args.iter().any(|a| a == "--demo");
+    #[cfg(target_os = "macos")]
+    if !demo && args.iter().any(|a| a == "--check-levels") {
+        // An explicit, time-bounded preview. Never load a user profile or an ASR provider.
+        return check_levels::run();
+    }
     // The native and Electron profiles are separate. Never have two writers
     // replace sessions.json for the same native profile.
     let _lock = if demo {
         None
     } else {
-        use std::os::windows::fs::OpenOptionsExt;
         std::fs::create_dir_all(home())
             .map_err(|_| "无法创建数据目录。Cannot create the data directory.")?;
-        Some(std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0)
-    .open(home().join("instance.lock"))
-    .map_err(|_|"无法独占数据目录，请先检查系统托盘中是否已有程序运行。Check the tray or profile permissions.")?)
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let msg =
+            "已有窗口运行或数据目录不可用。Check for another instance or profile permissions.";
+        let file = options
+            .open(home().join("instance.lock"))
+            .map_err(|_| msg)?;
+        #[cfg(target_os = "macos")]
+        file.try_lock().map_err(|_| msg)?;
+        Some(file)
     };
     let record = if demo {
         args.windows(2)

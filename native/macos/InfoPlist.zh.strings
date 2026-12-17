@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "使用麦克风测量音量或转写你的发言。";
+"NSAudioCaptureUsageDescription" = "使用播放声音测量音量、转写对方发言或消除麦克风回声。";

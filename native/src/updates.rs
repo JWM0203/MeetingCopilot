@@ -82,6 +82,18 @@ impl Check {
     }
 }
 
+fn platform_suffix() -> &'static str {
+    if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "macos-arm64"
+        } else {
+            "macos-x64"
+        }
+    } else {
+        "win-x64"
+    }
+}
+
 fn candidate(release: Release, current: &Version) -> Option<Update> {
     let tag = &release.tag_name;
     let number = tag
@@ -95,16 +107,20 @@ fn candidate(release: Release, current: &Version) -> Option<Update> {
     {
         return None;
     }
-    // Match build-windows.ps1, including the version, platform and architecture.
+    // Match native packages, including the version, platform and architecture.
     // A newer Electron-only tag or a checksum alone is not a native upgrade.
     let available = ["-preview", ""].iter().any(|track| {
-        let base = format!("MeetingCopilot-Native-{version}{track}-win-x64");
+        let base = format!(
+            "MeetingCopilot-Native-{version}{track}-{}",
+            platform_suffix()
+        );
         let setup = format!("{base}-setup.exe");
         let zip = format!("{base}.zip");
-        release
-            .assets
-            .iter()
-            .any(|a| a.state == "uploaded" && a.size > 0 && (a.name == setup || a.name == zip))
+        release.assets.iter().any(|a| {
+            a.state == "uploaded"
+                && a.size > 0
+                && ((cfg!(windows) && a.name == setup) || a.name == zip)
+        })
     });
     // Use only the validated SemVer tag under the fixed project origin.
     available.then(|| Update {
@@ -198,7 +214,7 @@ mod tests {
             "tag_name":format!("v{n}"), "draft":false, "prerelease":n.contains('-'),
             "html_url":"https://example.invalid/untrusted",
             "assets":[{"state":"uploaded","size":42,
-                "name":format!("MeetingCopilot-Native-{n}-preview-win-x64-setup.exe")}]
+                "name":format!("MeetingCopilot-Native-{n}-preview-{}{}",platform_suffix(),if cfg!(windows){"-setup.exe"}else{".zip"})}]
         })
     }
 
@@ -221,7 +237,10 @@ mod tests {
         beta["prerelease"] = json!(true);
         assert!(!eligible(beta, "0.2.0"));
         let mut next = release("0.3.0");
-        next["assets"][0]["name"] = json!("MeetingCopilot-Native-0.3.0-win-x64.zip");
+        next["assets"][0]["name"] = json!(format!(
+            "MeetingCopilot-Native-0.3.0-{}.zip",
+            platform_suffix()
+        ));
         assert!(eligible(next.clone(), "0.2.0"));
         next["draft"] = json!(true);
         assert!(!eligible(next, "0.2.0-beta.3"));

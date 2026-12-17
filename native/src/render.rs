@@ -224,6 +224,11 @@ impl Desk {
                 "可用配置向导检查现有设置并测试连接。",
                 "Review your settings and test connections in the setup wizard.",
             )
+        } else if cfg!(target_os = "macos") {
+            self.t(
+                "从菜单栏的声波图标恢复窗口或退出。",
+                "Use the waveform in the menu bar to show the window or quit.",
+            )
         } else {
             self.t(
                 "隐藏后仍在运行。点击托盘图标恢复窗口，右键打开菜单退出。",
@@ -650,6 +655,13 @@ impl Desk {
         }
     }
     fn shield(&mut self, ui: &mut Ui, p: Palette, rect: Rect) {
+        if cfg!(target_os = "macos") {
+            if icon(ui, "hide-window", rect, "\u{e890}", p, false) {
+                self.menu = None;
+                self.hide(ui.ctx(), true);
+            }
+            return;
+        }
         let on = self.protected == Some(true);
         let tint = match self.protected {
             _ if self.demo => p.text,

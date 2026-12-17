@@ -4,14 +4,15 @@ use super::{dsp::pcm16, Stop, WhisperLanguage};
 use crate::data::{home, resources};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::os::windows::{
+    io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    process::CommandExt,
+};
 use std::{
     env,
     io::{BufRead, BufReader, Write},
     net::TcpStream,
-    os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -22,6 +23,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::{JobObjects::*, Threading::CREATE_NO_WINDOW};
 
 const FAILED: &str =
@@ -59,31 +61,59 @@ impl Model {
         if let Some(python) = env::var_os(variable).filter(|p| !p.is_empty()) {
             return Ok(python.into());
         }
-        let system = PathBuf::from("C:/ProgramData/miniconda3");
-        let mut candidates = vec![
-            resources().join(venv).join("Scripts/python.exe"),
-            system.join("envs").join(conda).join("python.exe"),
-        ];
-        // Shortcuts launched from Explorer often have no active conda env.
-        for base in ["USERPROFILE", "LOCALAPPDATA"]
-            .into_iter()
-            .filter_map(env::var_os)
+        #[cfg(target_os = "macos")]
         {
-            for install in ["miniconda3", "anaconda3", ".conda"] {
-                candidates.push(
-                    PathBuf::from(&base)
-                        .join(install)
-                        .join("envs")
-                        .join(conda)
-                        .join("python.exe"),
-                );
+            let mut paths = vec![
+                resources().join(venv).join("bin/python3"),
+                home().join(venv).join("bin/python3"),
+            ];
+            for base in [
+                PathBuf::from(env::var_os("HOME").unwrap_or_default()),
+                PathBuf::from("/opt"),
+                PathBuf::from("/usr/local"),
+            ] {
+                for install in ["miniconda3", "anaconda3", "miniforge3", ".conda"] {
+                    paths.push(
+                        base.join(install)
+                            .join("envs")
+                            .join(conda)
+                            .join("bin/python"),
+                    );
+                }
             }
+            paths.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+                "请选择已安装识别依赖的 Python · Select a Python environment with ASR packages."
+                    .into()
+            })
         }
-        candidates.push(system.join("python.exe"));
-        candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or_else(|| "请指定 Python 解释器 · Select python.exe".into())
+        #[cfg(windows)]
+        {
+            let system = PathBuf::from("C:/ProgramData/miniconda3");
+            let mut candidates = vec![
+                resources().join(venv).join("Scripts/python.exe"),
+                system.join("envs").join(conda).join("python.exe"),
+            ];
+            // Shortcuts launched from Explorer often have no active conda env.
+            for base in ["USERPROFILE", "LOCALAPPDATA"]
+                .into_iter()
+                .filter_map(env::var_os)
+            {
+                for install in ["miniconda3", "anaconda3", ".conda"] {
+                    candidates.push(
+                        PathBuf::from(&base)
+                            .join(install)
+                            .join("envs")
+                            .join(conda)
+                            .join("python.exe"),
+                    );
+                }
+            }
+            candidates.push(system.join("python.exe"));
+            candidates
+                .into_iter()
+                .find(|p| p.is_file())
+                .ok_or_else(|| "请指定 Python 解释器 · Select python.exe".into())
+        }
     }
 }
 
@@ -91,6 +121,7 @@ fn python_command(python: &Path) -> Command {
     let mut cmd = Command::new(python);
     // Resolve native dependencies against the selected interpreter, even if
     // the GUI inherited a different conda environment. Only the child changes.
+    #[cfg(windows)]
     if let Some(env_dir) = python.parent().filter(|p| p.is_absolute()) {
         let dlls = env_dir.join("Library/bin");
         if dlls.is_dir() && env_dir.join("conda-meta").is_dir() {
@@ -119,6 +150,7 @@ fn ready_port(url: &str) -> Result<u16, String> {
         .ok_or_else(|| FAILED.into())
 }
 
+#[cfg(windows)]
 fn job(child: &Child) -> Result<OwnedHandle, String> {
     // OwnedHandle closes the last job handle on normal shutdown. Windows
     // closes it on process exit too, including a crash or forced app exit.
@@ -146,6 +178,7 @@ fn job(child: &Child) -> Result<OwnedHandle, String> {
 
 struct Process {
     child: Child,
+    #[cfg(windows)]
     _job: OwnedHandle,
     input: Option<Sender<String>>,
     output: Receiver<String>,
@@ -161,8 +194,9 @@ impl Drop for Process {
 impl Process {
     fn spawn(mut command: Command, model: Model, stop: &Stop) -> Result<(Self, u16), String> {
         let whisper = model == Model::Whisper;
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
         let mut child = command
-            .creation_flags(CREATE_NO_WINDOW)
             .stdin(if whisper {
                 Stdio::piped()
             } else {
@@ -176,6 +210,7 @@ impl Process {
             })
             .spawn()
             .map_err(|_| "无法启动本地模型，请检查 Python 路径 · Cannot run Python")?;
+        #[cfg(windows)]
         let guard = job(&child).inspect_err(|_| {
             let _ = child.kill();
             let _ = child.wait();
@@ -213,6 +248,7 @@ impl Process {
         });
         let mut proc = Self {
             child,
+            #[cfg(windows)]
             _job: guard,
             input,
             output,

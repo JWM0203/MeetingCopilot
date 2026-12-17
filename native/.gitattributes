@@ -1,0 +1,4 @@
+build-macos.sh text eol=lf
+macos/*.swift text eol=lf
+macos/*.strings text eol=lf
+macos/*.plist text eol=lf

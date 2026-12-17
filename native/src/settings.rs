@@ -949,28 +949,39 @@ impl Desk {
             Page::Files => self.files(ui, p, en),
             Page::Other => {
                 title(ui, p, t("共享与录屏", "Sharing and recording"));
-                let mut on = self.protected == Some(true);
-                toggle(ui, p, t("隐身模式", "Capture protection"), &mut on);
-                if on != (self.protected == Some(true)) {
-                    self.set_protection(on);
+                if cfg!(target_os = "macos") {
+                    subtle(
+                        ui,
+                        p,
+                        t(
+                            "共享时请只选目标窗口。点眼睛图标可隐藏本窗口。",
+                            "Share only the intended window. Use the eye icon to hide this window.",
+                        ),
+                    );
+                } else {
+                    let mut on = self.protected == Some(true);
+                    toggle(ui, p, t("隐身模式", "Capture protection"), &mut on);
+                    if on != (self.protected == Some(true)) {
+                        self.set_protection(on);
+                    }
+                    subtle(
+                        ui,
+                        p,
+                        if self.demo {
+                            t("演示窗口不启用保护。", "Protection is off in this demo.")
+                        } else if self.protection_warning() {
+                            t(
+                                "保护未确认，请暂停共享。",
+                                "Protection unconfirmed. Pause sharing.",
+                            )
+                        } else {
+                            t(
+                                "立即生效。共享时请从接收端确认。",
+                                "Applies immediately. Check the receiver’s view.",
+                            )
+                        },
+                    );
                 }
-                subtle(
-                    ui,
-                    p,
-                    if self.demo {
-                        t("演示窗口不启用保护。", "Protection is off in this demo.")
-                    } else if self.protection_warning() {
-                        t(
-                            "保护未确认，请暂停共享。",
-                            "Protection unconfirmed. Pause sharing.",
-                        )
-                    } else {
-                        t(
-                            "立即生效。共享时请从接收端确认。",
-                            "Applies immediately. Check the receiver’s view.",
-                        )
-                    },
-                );
                 ui.separator();
                 self.update_settings(ui, p, en);
                 ui.separator();
@@ -1004,7 +1015,11 @@ impl Desk {
                 toggle(
                     ui,
                     p,
-                    t("开机启动", "Start with Windows"),
+                    if cfg!(target_os = "macos") {
+                        t("登录时启动", "Start at login")
+                    } else {
+                        t("开机启动", "Start with Windows")
+                    },
                     &mut self.draft.launch,
                 );
                 toggle(ui, p, t("显示延迟 HUD", "Latency HUD"), &mut self.draft.hud);
@@ -1080,8 +1095,24 @@ impl Desk {
                     ("Space", "开始或暂停转写", "Start or pause"),
                     ("T", "双语转写", "Translate"),
                     ("R", "重新回答", "Retry"),
-                    ("Ctrl + K", "更多操作", "More actions"),
-                    ("Ctrl + ,", "设置", "Settings"),
+                    (
+                        if cfg!(target_os = "macos") {
+                            "Cmd + K"
+                        } else {
+                            "Ctrl + K"
+                        },
+                        "更多操作",
+                        "More actions",
+                    ),
+                    (
+                        if cfg!(target_os = "macos") {
+                            "Cmd + ,"
+                        } else {
+                            "Ctrl + ,"
+                        },
+                        "设置",
+                        "Settings",
+                    ),
                     ("H", "隐藏", "Hide"),
                 ] {
                     row(ui, p, t(zh, eng), |ui| {

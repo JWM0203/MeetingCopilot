@@ -2,10 +2,11 @@
 //! worker never prevents the caller from using the native lexical index.
 use super::retrieval::Documents;
 use crate::data::{home, resources, Config};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::{
     env,
     io::{BufRead, BufReader, Write},
-    os::windows::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
@@ -15,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 type Matrix = Vec<Vec<f32>>;
@@ -52,7 +54,11 @@ impl Model {
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 if cfg.python.trim().is_empty() {
-                    resources().join("python/python.exe")
+                    resources().join(if cfg!(windows) {
+                        "python/python.exe"
+                    } else {
+                        "python/bin/python3"
+                    })
                 } else {
                     PathBuf::from(cfg.python.trim().trim_matches('"'))
                 }
@@ -60,14 +66,16 @@ impl Model {
         if !python.is_absolute() || !python.is_file() || !dir.is_absolute() {
             return None;
         }
-        let mut worker = Command::new(python)
+        let mut command = Command::new(python);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut worker = command
             .args(["-I", "-u", "-X", "utf8", "-c", include_str!("embed_e5.py")])
             .arg(dir)
             .env("TOKENIZERS_PARALLELISM", "false")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .ok()?;
         let mut input = worker.stdin.take()?;

@@ -297,7 +297,16 @@ impl Desk {
             Some(false) => "off",
             None => "unknown",
         };
-        format!("MeetingCopilot {} · Windows x64\nASR   {engine}\nSystem   {}\nMic   {}\n{}\nProtection   {protection}\nText   {}   Vision   {}\nLibrary   {} · {} docs",env!("CARGO_PKG_VERSION"),input(0),input(1),self.hud_text(),self.cfg.text.ready(),self.cfg.vision.ready(),self.cfg.library_active(),self.docs.len())
+        let system = if cfg!(target_os = "macos") {
+            if cfg!(target_arch = "aarch64") {
+                "macOS arm64"
+            } else {
+                "macOS x64"
+            }
+        } else {
+            "Windows x64"
+        };
+        format!("MeetingCopilot {} · {system}\nASR   {engine}\nSystem   {}\nMic   {}\n{}\nProtection   {protection}\nText   {}   Vision   {}\nLibrary   {} · {} docs",env!("CARGO_PKG_VERSION"),input(0),input(1),self.hud_text(),self.cfg.text.ready(),self.cfg.vision.ready(),self.cfg.library_active(),self.docs.len())
     }
     pub fn asr_label(&self) -> String {
         match self.cfg.backend.as_str() {

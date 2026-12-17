@@ -159,7 +159,10 @@ impl Desk {
         record: Option<showcase::Recording>,
     ) -> Self {
         let hwnd = match cc.window_handle().unwrap().as_raw() {
+            #[cfg(windows)]
             RawWindowHandle::Win32(w) => w.hwnd.get(),
+            #[cfg(target_os = "macos")]
+            RawWindowHandle::AppKit(w) => w.ns_view.as_ptr() as isize,
             _ => unreachable!(),
         };
         Self::from_window(hwnd, cfg, book, demo, record)
@@ -173,6 +176,9 @@ impl Desk {
     ) -> Self {
         if demo {
             showcase::sample(&mut cfg, &mut book)
+        }
+        if cfg!(target_os = "macos") {
+            cfg.stealth = false;
         }
         let protected = if demo {
             Some(false)

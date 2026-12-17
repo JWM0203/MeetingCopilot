@@ -21,11 +21,24 @@ pub fn home() -> PathBuf {
     if let Some(dir) = env::var_os("MC_NATIVE_HOME") {
         return PathBuf::from(dir);
     }
-    PathBuf::from(env::var_os("APPDATA").expect("Windows profile required"))
-        .join("MeetingCopilotNative")
+    #[cfg(windows)]
+    let base = PathBuf::from(env::var_os("APPDATA").expect("Windows profile required"));
+    #[cfg(target_os = "macos")]
+    let base = PathBuf::from(env::var_os("HOME").expect("macOS home required"))
+        .join("Library/Application Support");
+    base.join("MeetingCopilotNative")
 }
+#[cfg(windows)]
+const SETTINGS_FILE: &str = "settings.dpapi";
+#[cfg(target_os = "macos")]
+const SETTINGS_FILE: &str = "settings.sealed";
+
 pub fn resources() -> PathBuf {
     let dir = env::current_exe().unwrap().parent().unwrap().to_owned();
+    #[cfg(target_os = "macos")]
+    if dir.ends_with("Contents/MacOS") {
+        return dir.parent().unwrap().join("Resources");
+    }
     if cfg!(debug_assertions) && !dir.join("tools").is_dir() {
         return PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -138,9 +151,19 @@ impl Default for Config {
             alpha: 55,
             scale: 100,
             frost: true,
-            stealth: true,
-            toggle: "Ctrl+B".into(),
-            shot: "Ctrl+Shift+S".into(),
+            stealth: cfg!(windows),
+            toggle: if cfg!(target_os = "macos") {
+                "Ctrl+Alt+B"
+            } else {
+                "Ctrl+B"
+            }
+            .into(),
+            shot: if cfg!(target_os = "macos") {
+                "Ctrl+Alt+S"
+            } else {
+                "Ctrl+Shift+S"
+            }
+            .into(),
             launch: false,
             check_updates: false,
             hud: true,
@@ -594,7 +617,7 @@ impl Config {
             }
     }
     pub fn load() -> io::Result<Self> {
-        match fs::read(home().join("settings.dpapi")) {
+        match fs::read(home().join(SETTINGS_FILE)) {
             Ok(cipher) => {
                 let plain = crate::platform::crypt(&cipher, false)?;
                 let raw: Value = serde_json::from_slice(&plain)?;
@@ -620,7 +643,7 @@ impl Config {
     }
     pub fn save(&self) -> io::Result<()> {
         let encrypted = crate::platform::crypt(&serde_json::to_vec(self)?, true)?;
-        atomic(&home().join("settings.dpapi"), &encrypted)
+        atomic(&home().join(SETTINGS_FILE), &encrypted)
     }
 }
 

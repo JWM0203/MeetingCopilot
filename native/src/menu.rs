@@ -558,7 +558,15 @@ impl Desk {
                 if action(ui, t("快捷键与延迟", "Shortcuts & latency"), "") {
                     self.page(Page::Other)
                 }
-                if action(ui, t("设置", "Settings"), "Ctrl ,") {
+                if action(
+                    ui,
+                    t("设置", "Settings"),
+                    if cfg!(target_os = "macos") {
+                        "Cmd ,"
+                    } else {
+                        "Ctrl ,"
+                    },
+                ) {
                     self.page(Page::Look)
                 }
                 if action(ui, t("帮助与诊断", "Help & diagnostics"), "") {

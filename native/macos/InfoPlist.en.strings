@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Capture your voice for the microphone meter or transcription.";
+"NSAudioCaptureUsageDescription" = "Capture playback for the system meter, transcription or microphone echo cancellation.";

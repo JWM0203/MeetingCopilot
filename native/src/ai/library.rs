@@ -6,9 +6,10 @@ use super::{
 };
 use crate::data::{home, Config, Session, SourceRef};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::{
     fs, io,
-    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -16,6 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+#[cfg(windows)]
 use windows_sys::Win32::{
     Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE},
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
@@ -57,6 +59,12 @@ impl Cache {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
+    Some(crate::platform::digest(bytes))
+}
+
+#[cfg(windows)]
 pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
     let mut hash = [0; 32];
     // CNG's SHA-256 pseudo-handle takes no secret and needs no close.
@@ -105,7 +113,11 @@ fn walk(root: &Path, current: &impl Fn() -> bool) -> Result<(Vec<PathBuf>, usize
                 continue;
             };
             // This includes junctions and symlinks to files or external folders.
-            if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            #[cfg(windows)]
+            let linked = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            #[cfg(target_os = "macos")]
+            let linked = meta.file_type().is_symlink();
+            if linked {
                 continue;
             }
             let path = entry.path();
@@ -206,7 +218,11 @@ pub fn index_with_progress(
     index_at(
         cfg,
         rebuild,
-        &home().join("library-v1.dpapi"),
+        &home().join(if cfg!(windows) {
+            "library-v1.dpapi"
+        } else {
+            "library-v1.sealed"
+        }),
         Model::open,
         generation,
         report,

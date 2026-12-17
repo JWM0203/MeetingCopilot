@@ -1,4 +1,4 @@
-//! The WASAPI owner must be able to stop even while an ASR provider is blocked.
+//! The audio device owner must be able to stop even while an ASR provider is blocked.
 use super::{
     dsp::{rms, Mono, BLOCK, HZ},
     processing::Processor,
@@ -6,7 +6,6 @@ use super::{
 };
 use crate::data::now;
 use cpal::{
-    platform::{WasapiDevice, WasapiHost},
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, SampleFormat, SizedSample,
 };
@@ -15,10 +14,21 @@ use std::{
     sync::{
         atomic::Ordering,
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
-        Mutex,
     },
     time::{Duration, Instant},
 };
+
+#[cfg(windows)]
+use cpal::platform::{WasapiDevice, WasapiHost};
+#[cfg(windows)]
+use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+#[path = "input_mac.rs"]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac::Capture;
+#[cfg(windows)]
+type Capture = cpal::Stream;
 
 const LOST: &str = "设备断开，请检查设备后手动重启 · Audio device lost. Restart input manually.";
 const MISSING: &str =
@@ -31,12 +41,14 @@ const REFERENCE_HORIZON_MS: u64 = 100;
 // CPAL 0.15 exposes WASAPI endpoint identity through Eq (IMMDevice::GetId),
 // but does not expose the ID itself. A repeated display name therefore gets
 // a per-process token. Never resolve a stale choice by enumeration order.
+#[cfg(any(windows, test))]
 struct Binding<T> {
     name: String,
     endpoint: T,
     token: String,
 }
 
+#[cfg(any(windows, test))]
 fn identify<T: Eq + Clone>(
     known: &mut Vec<Binding<T>>,
     active: Vec<(String, T)>,
@@ -95,6 +107,22 @@ impl<'a> Source<'a> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn endpoints(mic: bool) -> Result<Vec<(String, cpal::Device)>, String> {
+    let host = cpal::default_host();
+    let list = if mic {
+        host.input_devices()
+    } else {
+        host.output_devices()
+    }
+    .map_err(|_| MISSING)?;
+    Ok(list
+        .filter_map(|dev| Some((dev.name().ok()?.trim().to_owned(), dev)))
+        .filter(|(name, _)| !name.is_empty() && name != "MeetingCopilot Internal Tap")
+        .collect())
+}
+
+#[cfg(windows)]
 fn endpoints(mic: bool) -> Result<Vec<(String, WasapiDevice)>, String> {
     // A Bluetooth headset can expose a mic and speakers with the same name.
     // Do not let one direction make the other's persisted choice ambiguous.
@@ -258,7 +286,15 @@ fn open(
     tx: SyncSender<Packet>,
     fail: SyncSender<&'static str>,
     stop: Stop,
-) -> Result<cpal::Stream, String> {
+) -> Result<Capture, String> {
+    #[cfg(target_os = "macos")]
+    match source {
+        Source::Playback(output) => return mac::open_system(output, tx, fail, stop),
+        Source::Microphone(_) if !mac::mic_allowed() => {
+            return Err("请允许麦克风权限后重试 · Allow microphone access and retry.".into())
+        }
+        _ => {}
+    }
     // CPAL's Windows backend sets AUDCLNT_STREAMFLAGS_LOOPBACK when an
     // input stream is built from a render device. Never substitute a mic.
     let device = source.device()?;
@@ -271,14 +307,17 @@ fn open(
     if fmt.channels == 0 || fmt.sample_rate.0 == 0 {
         return Err(LOST.into());
     }
-    match config.sample_format() {
+    let audio = match config.sample_format() {
         SampleFormat::F32 => stream::<f32>(&device, &fmt, tx, fail, stop),
         SampleFormat::I16 => stream::<i16>(&device, &fmt, tx, fail, stop),
         SampleFormat::I32 => stream::<i32>(&device, &fmt, tx, fail, stop),
         SampleFormat::I64 => stream::<i64>(&device, &fmt, tx, fail, stop),
         SampleFormat::U8 => stream::<u8>(&device, &fmt, tx, fail, stop),
         _ => Err("不支持的音频格式 · Unsupported audio format".into()),
-    }
+    }?;
+    #[cfg(target_os = "macos")]
+    let audio = Capture::Mic(audio);
+    Ok(audio)
 }
 
 /// Private render reference. The microphone owns it regardless of whether
@@ -290,7 +329,7 @@ struct Reference<S> {
     ahead: Option<Packet>,
 }
 
-impl Reference<cpal::Stream> {
+impl Reference<Capture> {
     fn start(output: &str, stop: Stop) -> Result<Self, String> {
         let (tx, packets) = mpsc::sync_channel(REFERENCE_PACKETS);
         let (fail, errors) = mpsc::sync_channel(2);
@@ -708,12 +747,19 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Requires cached Paraformer and Python. No physical input or network."]
+    #[ignore = "Requires cached Paraformer or Whisper and Python. No physical input or network."]
     fn cached_near_end_speech_survives_processing_and_cold_pause() {
         use super::super::{run, trial, Backend};
+        let model = std::env::var("MC_TEST_LOCAL_MODEL")
+            .unwrap_or_else(|_| "paraformer-zh-streaming".into());
         let cfg = crate::data::Config {
-            backend: "local-realtime".into(),
-            local_model: "paraformer-zh-streaming".into(),
+            backend: if model == "whisper" {
+                "local"
+            } else {
+                "local-realtime"
+            }
+            .into(),
+            local_model: model,
             ..Default::default()
         };
         let (send, replies) = mpsc::channel();
@@ -750,13 +796,16 @@ mod tests {
         )
         .unwrap();
         let results: Vec<_> = replies.try_iter().collect();
+        println!("near-end fixture events={results:?}");
         assert!(results
             .iter()
             .any(|e| e["kind"] == "micProcessing" && e["aec"] == true));
         assert!(
             results.iter().any(|e| e["kind"] == "segment"
                 && e["me"] == true
-                && e["text"].as_str().is_some_and(|s| s.contains("测试"))),
+                && e["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("测试") || s.contains("測試"))),
             "{results:?}"
         );
     }
@@ -1081,6 +1130,6 @@ mod tests {
 }
 
 // Explicit opt-in because this fixture plays a quiet signal through the default speakers.
-#[cfg(test)]
+#[cfg(all(windows, test))]
 #[path = "room_test.rs"]
 mod room_test;

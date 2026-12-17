@@ -1,30 +1,45 @@
 use super::*;
 pub fn fonts(ctx: &egui::Context) {
     let mut set = egui::FontDefinitions::default();
-    let dir =
-        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
-            .join("Fonts");
-    for (name, file) in [
-        ("Latin", "segoeui.ttf"),
-        ("Zh", "msyh.ttc"),
-        ("Bold", "seguisb.ttf"),
-        ("BoldZh", "msyhbd.ttc"),
-        ("Symbols", "segmdl2.ttf"),
-        ("Jp", "meiryo.ttc"),
-        ("Tw", "msjh.ttc"),
-    ] {
-        // YaHei already covers the Chinese UI. Keep JhengHei as a fallback
-        // for installations without YaHei instead of copying both collections.
-        if name == "Tw" && set.font_data.contains_key("Zh") {
-            continue;
-        }
-        if let Ok(data) = std::fs::read(dir.join(file)) {
-            let mut face = egui::FontData::from_owned(data);
-            // The second face in these Windows collections is the UI family.
-            if matches!(name, "Zh" | "BoldZh" | "Tw") {
-                face.index = 1;
+    #[cfg(windows)]
+    {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()),
+        )
+        .join("Fonts");
+        for (name, file) in [
+            ("Latin", "segoeui.ttf"),
+            ("Zh", "msyh.ttc"),
+            ("Bold", "seguisb.ttf"),
+            ("BoldZh", "msyhbd.ttc"),
+            ("Symbols", "segmdl2.ttf"),
+            ("Jp", "meiryo.ttc"),
+            ("Tw", "msjh.ttc"),
+        ] {
+            // YaHei already covers the Chinese UI. Keep JhengHei as a fallback
+            // for installations without YaHei instead of copying both collections.
+            if name == "Tw" && set.font_data.contains_key("Zh") {
+                continue;
             }
-            set.font_data.insert(name.to_string(), face.into());
+            if let Ok(data) = std::fs::read(dir.join(file)) {
+                let mut face = egui::FontData::from_owned(data);
+                // The second face in these Windows collections is the UI family.
+                if matches!(name, "Zh" | "BoldZh" | "Tw") {
+                    face.index = 1;
+                }
+                set.font_data.insert(name.to_string(), face.into());
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    for (name, file) in [
+        ("Latin", "HelveticaNeue.ttc"),
+        ("Zh", "STHeiti Light.ttc"),
+        ("BoldZh", "STHeiti Medium.ttc"),
+    ] {
+        if let Ok(bytes) = std::fs::read(std::path::Path::new("/System/Library/Fonts").join(file)) {
+            set.font_data
+                .insert(name.to_owned(), egui::FontData::from_owned(bytes).into());
         }
     }
     let sys = set.families[&FontFamily::Proportional].clone();
@@ -121,7 +136,65 @@ pub fn text(ui: &Ui, rect: Rect, t: &str, f: FontId, c: Color32) {
         .with_clip_rect(rect.intersect(ui.clip_rect()))
         .text(rect.left_center(), Align2::LEFT_CENTER, t, f, c);
 }
+#[cfg(target_os = "macos")]
+fn apple_symbol(ui: &Ui, rect: Rect, t: &str, size: f32, c: Color32) -> bool {
+    let name = match t {
+        "\u{e70d}" => "chevron.down",
+        "\u{e710}" => "plus",
+        "\u{e711}" => "xmark",
+        "\u{e712}" => "ellipsis",
+        "\u{e713}" => "gearshape",
+        "\u{e720}" => "mic",
+        "\u{e722}" => "camera.viewfinder",
+        "\u{e72c}" => "arrow.clockwise",
+        "\u{e74a}" => "arrow.up",
+        "\u{e768}" => "play.fill",
+        "\u{e769}" => "pause.fill",
+        "\u{e81c}" => "clock.arrow.circlepath",
+        "\u{e8c1}" => "character.bubble",
+        "\u{e8c8}" => "doc.on.doc",
+        "\u{ec54}" => "speaker.wave.2",
+        "\u{e7f4}" => "video",
+        "\u{eb9f}" => "photo",
+        "\u{e8a5}" => "doc.text",
+        "\u{e890}" => "eye.slash",
+        _ => return false,
+    };
+    unsafe extern "C" {
+        fn mc_icon(name: *const std::ffi::c_char, pixels: *mut u8) -> bool;
+    }
+    let id = egui::Id::new(("apple-symbol", name));
+    let cached = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(id));
+    let tex = if let Some(tex) = cached {
+        tex
+    } else {
+        let text = std::ffi::CString::new(name).unwrap();
+        let mut rgba = vec![255; 64 * 64 * 4];
+        if !unsafe { mc_icon(text.as_ptr(), rgba.as_mut_ptr()) } {
+            return false;
+        }
+        let tex = ui.ctx().load_texture(
+            name,
+            egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba),
+            egui::TextureOptions::LINEAR,
+        );
+        ui.ctx().data_mut(|d| d.insert_temp(id, tex.clone()));
+        tex
+    };
+    let side = (size * 1.12).min(rect.height()).min(rect.width());
+    ui.painter().image(
+        tex.id(),
+        Rect::from_center_size(rect.center(), vec2(side, side)),
+        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+        c,
+    );
+    true
+}
 pub fn centre(ui: &Ui, rect: Rect, t: &str, f: FontId, c: Color32) {
+    #[cfg(target_os = "macos")]
+    if apple_symbol(ui, rect, t, f.size, c) {
+        return;
+    }
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
         .text(rect.center(), Align2::CENTER_CENTER, t, f, c);
