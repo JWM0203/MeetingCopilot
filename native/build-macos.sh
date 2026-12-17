@@ -31,7 +31,7 @@ mkdir -p "$contents/MacOS" "$contents/Frameworks" "$resources/tools" "$resources
 install -m 755 "$target/meeting-copilot-native" "$contents/MacOS/MeetingCopilot"
 install -m 755 "$target/libMeetingBridge.dylib" "$contents/Frameworks/"
 for file in "$contents/MacOS/MeetingCopilot" "$contents/Frameworks/libMeetingBridge.dylib"; do
-  lipo -verify_arch "$cpu" "$file"
+  lipo "$file" -verify_arch "$cpu"
 done
 cp ../LICENSE LICENSE-Sonora.txt ../requirements-funasr.txt ../requirements-moss.txt "$resources/"
 cp ../tools/{funasr_stream_server,funasr_device,moss_asr_server,moss_asr_utils}.py "$resources/tools/"
