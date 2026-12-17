@@ -484,6 +484,10 @@ impl Desk {
             self.page(Page::Look)
         }
         centre(ui, r(x, y - 16., btn, 32.), "\u{e713}", glyph(16.), p.text);
+        if self.updates.available() {
+            ui.painter()
+                .circle_filled(pos2(x + btn - 7., y - 8.), 3., p.accent);
+        }
         if wide {
             text(
                 ui,

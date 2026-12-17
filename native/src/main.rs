@@ -15,6 +15,7 @@ mod render;
 mod settings;
 mod setup;
 mod showcase;
+mod updates;
 use desk::{Desk, Menu, Page};
 use paint::*;
 

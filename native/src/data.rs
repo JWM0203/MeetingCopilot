@@ -95,6 +95,7 @@ pub struct Config {
     pub toggle: String,
     pub shot: String,
     pub launch: bool,
+    pub check_updates: bool,
     pub hud: bool,
     // Never resume automatic paid requests after a fresh launch.
     #[serde(skip)]
@@ -141,6 +142,7 @@ impl Default for Config {
             toggle: "Ctrl+B".into(),
             shot: "Ctrl+Shift+S".into(),
             launch: false,
+            check_updates: false,
             hud: true,
             continuous: false,
             setup: false,

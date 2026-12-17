@@ -123,6 +123,7 @@ pub struct Desk {
     pub shot_busy: bool,
     pub confirming: Option<&'static str>,
     pub scroll_answer: bool,
+    pub updates: crate::updates::Check,
     pub probe_busy: bool,
     pub sample_run: bool,
     pub glass: Option<bool>,
@@ -242,6 +243,7 @@ impl Desk {
             shot_busy: false,
             confirming: None,
             scroll_answer: true,
+            updates: Default::default(),
             probe_busy: false,
             sample_run: false,
             quitting: false,
@@ -258,6 +260,9 @@ impl Desk {
             desk.inputs[0].started = true;
             desk.inputs[1].started = true;
             desk.chosen = Some(5)
+        }
+        if !demo && desk.cfg.check_updates {
+            desk.updates.start();
         }
         if !demo && desk.cfg.library_active() {
             desk.scan(false)
@@ -1114,6 +1119,7 @@ impl Desk {
         });
     }
     pub fn poll(&mut self) {
+        self.updates.poll();
         let t = now();
         if self.page == Some(Page::Audio) && self.draft.output != self.preview_output {
             self.preview_output = self.draft.output.clone();
@@ -1523,6 +1529,69 @@ mod tests {
     fn fixture() -> Desk {
         Desk::from_window(0, Config::default(), Book::default(), true, None)
     }
+    #[test]
+    fn update_link_is_localized_and_opens_only_on_user_click() {
+        use crate::updates::{Check, Update};
+        let ctx = egui::Context::default();
+        crate::fonts(&ctx);
+        let url = "https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.3.0";
+        for (en, link) in [(true, "View release"), (false, "查看发布页")] {
+            let mut desk = fixture();
+            desk.page(Page::Other);
+            desk.draft.ui_en = en;
+            desk.updates = Check::Finished(Ok(Some(Update {
+                version: semver::Version::new(0, 3, 0),
+                page: url.to_owned(),
+            })));
+            let mut frame = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(r(0., 0., 374., 560.)),
+                        focused: true,
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                desk.settings(ui, Palette::new(false), ui.max_rect(), false);
+                            });
+                    },
+                )
+            };
+            frame(vec![]);
+            let output = frame(vec![]);
+            assert!(output.platform_output.commands.is_empty());
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == link => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("release link visible");
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let out = frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+                let opens_release = out.platform_output.commands.iter().any(
+                    |cmd| matches!(cmd, egui::OutputCommand::OpenUrl(target) if target.url == url),
+                );
+                assert_eq!(opens_release, !pressed);
+            }
+        }
+    }
+
     #[test]
     fn upgrade_hint_needs_an_unconfigured_legacy_profile_or_import() {
         let mut cfg = Config::default();

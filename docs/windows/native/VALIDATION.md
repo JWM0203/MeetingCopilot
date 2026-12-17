@@ -6,7 +6,7 @@ Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `code
 
 | Area | Evidence | Limits |
 |---|---|---|
-| Rust | 74 default library tests and 38 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Nine opt-in tests cover Windows composition, real devices and model files. The table combines checks from this preview series. |
+| Rust | 74 default library tests and 44 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Ten opt-in tests cover Windows composition, real devices, model files and a public release lookup. The table combines checks from this preview series. |
 | Windows | All 14 platform tests passed, including three opt-in tests. Covered display-affinity readback, glass changes, rectangle selection and cancellation, in-memory JPEG crop, shortcut validation, event wake-up, DPAPI rejection of malformed input and startup command quoting. | No sign-in registry edits. Real hotkey conflicts and mixed-DPI region drags remain unverified. |
 | Input and speech | Thirty-four default ASR tests passed. Local HTTP and WebSocket fixtures checked headers, task framing, end-of-stream flush, silence and error handling. Independent stop flags, resampling, startup failure and speech detection were exercised. | See the device and paid Bailian sample checks below. MiMo requests were tested against a loopback fixture. |
 | Local speech inference | One opt-in test was run with each of four cached models. The bundled 1.38-second Chinese utterance was queued before the model loaded. The synthetic input ended and the production decoder drained the queue. All four returned “测试” with optional punctuation. | Paraformer also returned a partial. Paraformer, Fun-ASR-Nano and MOSS used CUDA. Whisper used a cached **large-v3** override with CPU INT8. The default **large-v3-turbo** checkpoint remains unverified. This is a smoke test, not an accuracy benchmark. |
@@ -19,7 +19,7 @@ Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `code
 
 ## Local build measurements
 
-The x64 preview installer measured 3,779,901 bytes (3.60 MiB), the portable ZIP 5,046,445 bytes (4.81 MiB), and the application executable 11,090,944 bytes (10.58 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
+The x64 preview installer measured 3,797,242 bytes (3.62 MiB), the portable ZIP 5,069,586 bytes (4.83 MiB), and the application executable 11,145,728 bytes (10.63 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
 
 An earlier normal-mode launch used an empty isolated profile with setup completed, protection enabled and global shortcuts disabled. A visible window was detected after 273 ms. Three four-second idle samples showed a 138.9 MiB working set, 170.1 MiB private bytes and no child processes. A visible window does not establish readiness for input or model inference. These observations do not establish a performance improvement over the legacy client.
 
@@ -79,6 +79,12 @@ The opt-in compositor check waits for hover, clicks the shield and compares visi
 
 The old build passed region checks but still showed a square of acrylic around the rounded client. The new window requests a rounded DWM backdrop with no system border and matches the painted outline and Win32 region to its curve. The opt-in compositor test samples the desktop over a solid patch at all four corners before and after resizing. It checks that adjacent pixels on either side of the corner differ by no more than six intensity levels per channel and that an inside control is visibly different. A separate visual check covered 55% opacity with frost on and off, plus 100% opacity. The lower-right resize target remains available without painted grip lines. The toolbar draws the same four-corner and split-panel shapes as the HTML reference.
 
+### Release checks
+
+The preview queried the public GitHub Releases feed in isolated Chinese and English profiles. The manual check and a fresh launch with the saved preference both reported no newer native build. The feed contained two older Electron prereleases. No native upgrade was available for a live positive check. Local HTTP fixtures exercised pagination, malformed replies, rate limits and HTTP failures. A synthetic update in the egui settings panel emitted the expected release-page URL on click in both languages. No browser was opened by that test.
+
+The application only checks on explicit request or once at launch after opt-in. A stable build skips prereleases. A preview can also find a later prerelease. A matching uploaded Windows x64 native ZIP or setup executable is required. Publish a new semantic version and use the matching tag and asset version for each update. Repacking a local build under the same version does not trigger an update.
+
 ### Compact tray menu
 
 The popup measures 160 × 140 logical pixels and 200 × 175 at 125% scaling. Explorer callbacks and the popup run on a separate message loop. The menu opens on button release. Losing focus queues dismissal so Windows can finish transferring focus first.
@@ -87,7 +93,7 @@ A guarded mouse test located the isolated app's icon in Explorer's overflow area
 
 ### Live toggles, settings drag and tray menu
 
-The current preview passed two local, video-only monitor shares with real browser peers, each with 31 numbered stages. The shield went off → on → off → on in the same process. Both tests moved the settings header 30 physical pixels right and 15 down with the mouse. They also covered hover, the standalone native tray menu, the ASR dropdown, keyboard navigation and two hide/restore cycles.
+The compact-menu build, before adding the update check, passed two local, video-only monitor shares with real browser peers, each with 31 numbered stages. The shield went off → on → off → on in the same process. Both tests moved the settings header 30 physical pixels right and 15 down with the mouse. They also covered hover, the standalone native tray menu, the ASR dropdown, keyboard navigation and two hide/restore cycles.
 
 | Sender → receiver | Decoded WebM frames | Independent desktop MP4 frames | Protected content detected |
 |---|---:|---:|---|

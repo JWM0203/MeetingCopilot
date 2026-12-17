@@ -402,6 +402,10 @@ impl Desk {
             ) {
                 self.page(*pg)
             }
+            if *pg == Page::Other && !on && self.updates.available() {
+                ui.painter()
+                    .circle_filled(rect.center() + vec2(21., -7.), 3., p.accent);
+            }
             if on {
                 ui.painter().rect_filled(
                     r(rect.center().x - 16., rect.bottom() - 2., 32., 2.),
@@ -587,6 +591,77 @@ impl Desk {
             self.apply()
         }
     }
+    fn update_settings(&mut self, ui: &mut Ui, p: Palette, en: bool) {
+        use crate::updates::{Check, Failure, VERSION};
+        let t = |zh, eng| label(en, zh, eng);
+        title(ui, p, t("软件更新", "Software updates"));
+        let checking = matches!(self.updates, Check::Checking(_));
+        let caption = if checking {
+            t("检查中…", "Checking…")
+        } else if matches!(self.updates, Check::Finished(Err(_))) {
+            t("重试", "Retry")
+        } else {
+            t("检查更新", "Check for updates")
+        };
+        row(ui, p, &format!("v{VERSION}"), |ui| {
+            let btn = egui::Button::new(RichText::new(caption).font(font(13.)).color(p.accent))
+                .fill(alpha(p.accent, 20))
+                .corner_radius(6.)
+                .min_size(vec2(90., 28.));
+            if ui.add_enabled(!checking && !self.demo, btn).clicked() {
+                self.updates.start();
+            }
+        });
+        match &self.updates {
+            Check::Finished(Ok(Some(update))) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} v{}",
+                            t("发现新版", "Update available"),
+                            update.version
+                        ))
+                        .color(p.accent)
+                        .size(13.),
+                    );
+                    ui.hyperlink_to(t("查看发布页", "View release"), &update.page);
+                });
+            }
+            Check::Finished(Ok(None)) => subtle(
+                ui,
+                p,
+                t("暂无可用的原生版更新", "No newer native release available"),
+            ),
+            Check::Finished(Err(error)) => subtle(
+                ui,
+                p,
+                match error {
+                    Failure::RateLimit => t(
+                        "GitHub 请求频繁，请稍后重试",
+                        "GitHub rate limit reached. Try again later.",
+                    ),
+                    Failure::Network => t(
+                        "无法连接 GitHub，请检查网络后重试",
+                        "Cannot reach GitHub. Check your connection.",
+                    ),
+                    Failure::Invalid => t(
+                        "未能读取完整版本信息，请稍后重试",
+                        "Incomplete release information. Try again later.",
+                    ),
+                },
+            ),
+            _ => {}
+        }
+        if !self.demo {
+            toggle(
+                ui,
+                p,
+                t("启动时检查更新", "Check on startup"),
+                &mut self.draft.check_updates,
+            );
+        }
+    }
+
     fn sheet_body(&mut self, ui: &mut Ui, p: Palette, page: Page, tight: bool) {
         let en = self.draft.ui_en;
         let t = |a, b| label(en, a, b);
@@ -896,6 +971,8 @@ impl Desk {
                         )
                     },
                 );
+                ui.separator();
+                self.update_settings(ui, p, en);
                 ui.separator();
                 title(ui, p, t("反馈", "Feedback"));
                 ui.horizontal_wrapped(|ui| {
