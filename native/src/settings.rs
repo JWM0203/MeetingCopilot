@@ -465,6 +465,11 @@ impl Desk {
         let sheet = egui::ScrollArea::vertical()
             .id_salt(("tabs", page as usize, page == Page::Audio && self.audio_asr))
             .auto_shrink([false, false]);
+        let sheet = if self.record.is_some() && page == Page::Other {
+            sheet.vertical_scroll_offset(195.)
+        } else {
+            sheet
+        };
         sheet.show(&mut sc, |ui| {
             let style = ui.style_mut();
             style.spacing.combo_width = 82.;
@@ -974,28 +979,8 @@ impl Desk {
                 ui.separator();
                 self.update_settings(ui, p, en);
                 ui.separator();
-                title(ui, p, t("反馈", "Feedback"));
-                ui.horizontal_wrapped(|ui| {
-                    ui.hyperlink_to(t("GitHub 提交问题", "GitHub Issues"), ISSUES);
-                    ui.separator();
-                    ui.hyperlink_to(t("小红书项目帖", "RedNote post"), REDNOTE);
-                });
-                ui.separator();
                 title(ui, p, t("快捷键与启动", "Shortcuts and startup"));
-                edit(
-                    ui,
-                    p,
-                    t("显示或隐藏", "Show / hide"),
-                    &mut self.draft.toggle,
-                    false,
-                );
-                edit(
-                    ui,
-                    p,
-                    t("框选提问", "Region capture"),
-                    &mut self.draft.shot,
-                    false,
-                );
+                self.recorder.show(ui, p, en, &self.draft);
                 if let Some(d) = &self.desktop {
                     if !d.warning.is_empty() {
                         subtle(ui, p, &d.warning)
@@ -1017,6 +1002,14 @@ impl Desk {
                 if ui.button(t("帮助与诊断", "Help & diagnostics")).clicked() {
                     self.page(Page::Help)
                 }
+                ui.separator();
+                title(ui, p, t("反馈", "Feedback"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(t("GitHub 提交问题", "GitHub Issues"), ISSUES);
+                    ui.separator();
+                    ui.hyperlink_to(t("小红书项目帖", "RedNote post"), REDNOTE);
+                });
+                ui.separator();
             }
             Page::Help => {
                 title(ui, p, t("服务诊断", "Service diagnostics"));

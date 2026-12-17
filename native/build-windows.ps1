@@ -20,7 +20,7 @@ $version = $metadata.packages[0].version
 if ([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or $env:CARGO_BUILD_TARGET) {
     throw 'Use an x64 developer shell without a cross-compilation target.'
 }
-$prefix = "MeetingCopilot-Native-$version-preview-win-x64"
+$prefix = "MeetingCopilot-Native-$version-win-x64"
 $output = Join-Path $root ("release/native/" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 $stage = Join-Path $output 'portable'
 $null = New-Item -ItemType Directory -Path (Join-Path $stage 'tools')

@@ -81,6 +81,7 @@ pub struct Desk {
     pub demo: bool,
     pub record: Option<showcase::Recording>,
     pub menu: Option<Menu>,
+    pub recorder: shortcut_ui::Recorder,
     pub page: Option<Page>,
     pub guiding: bool,
     pub focus: bool,
@@ -253,6 +254,7 @@ impl Desk {
             begin: now(),
             demo_n: 0,
             scroll_end: true,
+            recorder: Default::default(),
             settings_message: String::new(),
             index_seq: 0,
         };
@@ -402,6 +404,7 @@ impl Desk {
         true
     }
     pub fn page(&mut self, p: Page) {
+        self.recorder = Default::default();
         if p == Page::Plan {
             if self.hint == Some(Hint::Upgrade) {
                 self.hint = None;
@@ -434,6 +437,7 @@ impl Desk {
         }
     }
     pub fn close_page(&mut self) {
+        self.recorder = Default::default();
         self.previews = Default::default();
         self.scope_draft = None;
         self.file_seq += 1;
@@ -462,7 +466,7 @@ impl Desk {
         cfg.setup = complete;
         cfg.pre_wizard = false;
         cfg.setup_step = if complete { 0 } else { self.step_index() };
-        if cfg.toggle.eq_ignore_ascii_case(&cfg.shot) && !cfg.toggle.is_empty() {
+        if meeting_copilot_native::shortcuts::same(&cfg.toggle, &cfg.shot) {
             self.note("快捷键重复 · Shortcut conflict");
             return;
         }
@@ -472,15 +476,30 @@ impl Desk {
                 return;
             }
         }
+        let changed_keys = cfg.toggle != old.toggle || cfg.shot != old.shot;
+        if changed_keys {
+            if let Some(desktop) = &mut self.desktop {
+                if let Err(key) = desktop.rebind(&cfg.toggle, &cfg.shot) {
+                    if cfg.launch != old.launch {
+                        let _ = platform::auto_launch(old.launch);
+                    }
+                    self.note(format!(
+                        "快捷键不可用，请换一组按键（{key}） · Shortcut unavailable ({key})"
+                    ));
+                    return;
+                }
+            }
+        }
         if !self.save_cfg(cfg.clone()) {
+            if changed_keys {
+                if let Some(desktop) = &mut self.desktop {
+                    let _ = desktop.rebind(&old.toggle, &old.shot);
+                }
+            }
             if !self.demo && cfg.launch != old.launch {
                 let _ = platform::auto_launch(old.launch);
             }
             return;
-        }
-        if !self.demo && (old.toggle != cfg.toggle || old.shot != cfg.shot) {
-            self.desktop.take();
-            self.desktop = Some(platform::Desktop::new(self.hwnd, &cfg.toggle, &cfg.shot));
         }
         if old.root != cfg.root || old.library_enabled != cfg.library_enabled {
             self.library_changed(old.root != cfg.root)
