@@ -13,13 +13,44 @@
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[English](README.md) · [下载](#下载) · [5 分钟快速配置](#5-分钟快速配置) · [功能亮点](#功能亮点) · [转录后端](#转录后端) · [开发](#开发) · [协议](#协议)
+[English](README.md) · [安装包](#选择安装包) · [快捷键](#直接按键设置快捷键) · [macOS](#macos-原生版) · [Windows](#windows-原生版) · [旧版下载](#下载) · [协议](#协议)
 
 </div>
 
-## macOS 原生预览
+## 原生桌面版 0.3.0-rc.1
 
-已在 Intel MacBook Pro 的 macOS 15.4 上构建和运行。预览版要求 macOS 14.2 或更高版本。窗口和会议功能使用 Rust，菜单栏、钥匙串和系统音频通过 Swift 调用 macOS。可选的本地模型仍需单独准备 Python 环境与模型文件。
+在左栏看转写和翻译，点一句发言，右栏给出回答建议。Windows 和 macOS 共用 Rust 界面，云端方案不需要安装 Electron、浏览器内核或 Python。只有选择本地推理时才需要准备对应的 Python 环境和模型。
+
+![原生版的双语转写与回答建议](docs/windows/native/meeting.png)
+
+### 选择安装包
+
+在 [GitHub Releases](https://github.com/JWM0203/MeetingCopilot/releases) 查找 `0.3.0-rc.1`。若该版本尚未列出，可按下文从源码构建。下方的 `0.2.0-beta.2` 下载链接属于旧版 Electron。
+
+| 电脑 | 选择的文件后缀 | 验证范围 |
+| --- | --- | --- |
+| Windows x64 | `win-x64-setup.exe` 或 `win-x64.zip` | 已检查安装、覆盖安装、卸载和便携版 |
+| Intel Mac | `macos-x64.zip` | 已在 macOS 15.4 运行 |
+| M 系列 Mac | `macos-arm64.zip` | 已检查 arm64 架构和临时签名，尚未在 M 芯片真机运行 |
+
+Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
+
+### 直接按键设置快捷键
+
+打开「设置 → 其他 → 快捷键与启动」，点「显示或隐藏」或「框选提问」右侧的键位，直接按组合键，再点「保存」。按 `Esc` 放弃本次录入，按退格键清除绑定。只按普通字母不会注册为全局快捷键。若系统占用或两项重复，请换一组键。
+
+| 操作 | Windows 默认键 | Mac 默认键 |
+| --- | --- | --- |
+| 显示或隐藏窗口 | `Ctrl+B` | `Ctrl+Option+B` |
+| 框选提问 | `Ctrl+Shift+S` | `Ctrl+Option+S` |
+
+![Windows 直接按键设置显示或隐藏快捷键](docs/windows/native/shortcuts.gif)
+
+[查看 Mac 按键录入动图](docs/macos/native/shortcuts.gif) · [候选版更新记录](CHANGELOG.md)
+
+## macOS 原生版
+
+Mac 版通过 Swift 连接菜单栏、钥匙串和 Core Audio。远程桌面中看不到主窗口时，先停止向其他人共享屏幕，再点 Dock 图标或菜单栏声波图标，选「关闭隐身并显示窗口」。普通的「显示主窗口」会保留隐身。
 
 ![Mac 原生版的双栏会议、音频设置、快捷键和英文回答](docs/macos/native/meeting.gif)
 
@@ -29,9 +60,9 @@
 
 [构建、两路收音与实测范围](docs/macos/native/README.zh-CN.md) · [English](docs/macos/native/README.md)
 
-## Windows 原生预览
+## Windows 原生版
 
-这一版可以在 Windows x64 上单独构建和试用。**目前仍是本地预览，下载区保留已发布的 Electron 版本。** 新旧版各用独立目录，可以并排保留。
+安装版和便携版共用同一个原生配置目录。切换前请退出正在运行的原生版。Electron 使用独立目录，可以保留以便回退。
 
 ![Windows 原生窗口从双栏转写切换到专注阅读、浅色主题及英文回答](docs/windows/native/meeting.gif)
 
@@ -121,7 +152,7 @@ cargo test --locked --manifest-path native/Cargo.toml
 
 详见[原生版本结构与验收条件](native/ARCHITECTURE.zh-CN.md)和[本轮实测、依赖与待验收项](docs/windows/native/VALIDATION.md)。已做本机扬声器与麦克风测试、同机 WebRTC 共享和独立桌面录屏。百炼流式识别、DeepSeek 翻译与回答、MiMo 视觉问答均通过短样例实测。跨设备会议、长时间双路采集和 MiMo 分段语音线上识别仍待验收。
 
-## 0.2.0-beta.2 — 2026 年 11 月 2 日发布
+## Electron 0.2.0-beta.2 — 2026 年 11 月 2 日发布
 
 - **新增：** 可选多文档 RAG 资料库、每会话资料范围（默认关闭）、会话删除撤销与 TXT 导出。
 - **改进：** 深浅中性色玻璃界面、仅调整面板背景的透明度、清晰文字、直接可见的翻译/回答按钮及窗口内悬浮提示。
@@ -141,6 +172,8 @@ cargo test --locked --manifest-path native/Cargo.toml
 采集保护是尽力而为，不保证完全隐身。共享敏感内容前，请确认当前状态，并用无敏感信息的示例实测正在使用的共享/录屏软件。详见[更新说明与验证边界](docs/user/FEEDBACK_FIXES.md)。
 
 ## 下载
+
+> 以下下载、配置、功能和开发说明适用于 Electron 旧版。使用原生版请参阅[安装包选择](#选择安装包)。
 
 **普通用户**：下载安装包直接用——不需要 Node.js、不需要 Python、不用敲命令。
 **开发者**：跳到 [开发](#开发) 一节，从源码运行。

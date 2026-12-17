@@ -1,6 +1,8 @@
-# Native macOS preview
+# Native macOS 0.3.0-rc.1
 
-This local preview of MeetingCopilot can run alongside the existing Electron app. The native client opens a setup wizard and uses its own settings and meeting directory. The bundle includes no API keys, Python runtime or model weights.
+Choose `macos-arm64.zip` for Apple silicon or `macos-x64.zip` for Intel under **About This Mac**. Both require macOS 14.2 or later. The Apple silicon package was cross-compiled on Intel. Hardware testing is pending.
+
+MeetingCopilot can run alongside the existing Electron app. The native client opens a setup wizard and uses its own settings and meeting directory. The bundle includes no API keys, Python runtime or model weights.
 
 ![Mac meeting view, speech recognition settings and language switch](meeting.gif)
 
@@ -13,6 +15,14 @@ The Mac app rendered this animation using fictional dialogue, scripted answers a
 3. Choose streaming or segmented transcription in **Audio → Speech recognition**. Both support cloud and local options. For cloud services, enter the provider key. For local recognition, install the chosen model dependencies and enter the absolute path to the Python interpreter. Try the bundled speech sample before starting live capture. A cloud test sends the sample to the selected service and may incur charges.
 4. Choose text and vision providers in **Models**. Translation and replies share the text provider. DeepSeek translations disable thinking. Use the icon beside the live transcript for bilingual text. Select a finalized line for a suggested reply or enable continuous answers. Enable translation and continuous answers again after relaunch. The app does not automatically read Windows credentials or meetings.
 5. Use the menu bar waveform to show or hide the window, open settings or audio, or quit. The default global shortcuts are `Control + Option + B` for visibility and `Control + Option + S` for area selection. Press `Command + ,` in the app for settings.
+
+## Record a shortcut
+
+In **Settings → More → Shortcuts and startup**, click the current binding and press Command and B together. The button shows `Cmd+B`. Choose **Save** to apply it globally. Press Esc to cancel or Backspace to clear the binding. If the OS rejects the new combination, the previous one stays active. Function keys also work on their own. Some keyboards require holding Fn.
+
+![Changing the visibility shortcut to Cmd+J](shortcuts.gif)
+
+[Meeting view](meeting-en.png) · [Speech recognition](speech.png) · [Shortcut settings](shortcuts.png)
 
 ## Recover the window on a remote desktop
 
@@ -39,7 +49,9 @@ cargo test -j 2 --release --locked
 bash build-macos.sh
 ```
 
-Each build writes an app for the current architecture, a ZIP and its SHA-256 into a new directory under `release/native/`. Run `codesign --verify --deep --strict MeetingCopilot.app` in that directory to verify the local build. This preview is ad hoc signed. Developer ID signing and Apple notarization are pending. If macOS blocks a downloaded copy, build locally and leave platform protections enabled.
+To cross-compile on Intel, run `rustup target add aarch64-apple-darwin` followed by `MC_MAC_ARCH=arm64 bash build-macos.sh`. The script verifies the architecture of both the executable and Swift bridge.
+
+Each build writes an app for the selected architecture, a ZIP and its SHA-256 into a new directory under `release/native/`. Run `codesign --verify --deep --strict MeetingCopilot.app` in that directory to verify the local build. This preview is ad hoc signed. Developer ID signing and Apple notarization are pending. If macOS blocks a downloaded copy, build locally and leave platform protections enabled.
 
 ## Reproduce the interface checks
 
@@ -52,7 +64,7 @@ xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.2" "$work/main
 "$work/test-ui"
 ```
 
-For an app in the user Applications folder, run `open -n -W ~/Applications/MeetingCopilot.app --args --demo --record "$work/frames"` to save 41 offline interface frames. Use the Audio page for real device checks. When using remote desktop, confirm the chosen Mac input can hear you. The remote computer may not forward its microphone.
+For an app in the user Applications folder, run `open -n -W ~/Applications/MeetingCopilot.app --args --demo --record "$work/frames"` to save 48 offline interface frames. Use the Audio page for real device checks. When using remote desktop, confirm the chosen Mac input can hear you. The remote computer may not forward its microphone.
 
 ### Recheck capture protection and speech
 
@@ -68,7 +80,8 @@ The separate test app requires both `MC_QA_PAID=fixture-only` and `--paid-audio`
 
 ## Verification
 
-- On Intel Mac, 113 automated tests passed and 6 were skipped. The ZIP was extracted and verified. The installed app launched with a main window and menu bar item. The latest extracted build rendered all 41 offline demo frames identically to the prior build. On Windows, 119 regression tests passed and 10 were skipped.
+- On Intel, RC1 passed 118 automated tests with 6 skipped. Simulated clicks and key events exercised both shortcut controls. A separate check registered, swapped, cleared and re-registered keys with the macOS global shortcut manager and verified duplicate rejection. The extracted Intel package produced 48 offline frames. The Apple silicon checks covered file integrity, code signature and architecture.
+- The following hardware, provider and sharing results come from the previous native preview. The shortcut update used an offline demo without access to meeting history or keys.
 - In a separate check with microphone authorization undetermined, the device list found one input and one output without changing microphone authorization. After granting system audio access to the installed app, its local meter detected a synthesized question played by an external player while the output was muted and its microphone was off. Selecting **Cloud realtime → Test speech** in that installation returned “测试。” from Bailian using the saved configuration. This action sent only the bundled sample. After the upgrade, the installation retained the previous meeting history, transcribed the same sample through Bailian again and passed the DeepSeek connection test under text and translation settings.
 - A separate AppKit check covered hiding and restoring the window, corners, rapid blur toggles, 19 system symbols and eight combinations of menu language, visibility and capture protection. With protection on, clicking the installed app in the Dock opened the recovery menu on the UU receiver without exposing the meeting.
 - A single 1.38-second low-volume fixture yielded 477 system packets and 641 microphone packets with an echo reference. After the blur fix a second check without playback yielded 642 mic packets and no system packets. Both mic levels were below the meter activity threshold. Both meters started and stopped in the installed app. These meter checks did not save, upload or transcribe audio.
@@ -79,4 +92,4 @@ The separate test app requires both `MC_QA_PAID=fixture-only` and `--paid-audio`
 - The installed preview was tested before the device-list and reply instruction changes. It used the default system audio output while an external player played a synthetic English question about release risks. The main window displayed the streaming Bailian transcript followed by a Chinese translation. Selecting the finalized line after pausing produced a Chinese reply. The microphone stayed off. The first reply asserted unverified project details. After revising the instructions for manual and automatic meeting replies, a text-only replay of the same question through DeepSeek asked for confirmation of dependencies, testing and rollback readiness. This single check cannot establish factual accuracy. Verify suggestions before using them.
 - After the device, prompt and Dock changes, we replayed the same English question through the default output in a new meeting in the installed app. Only meeting audio and live translation were enabled. The final Bailian transcript matched the question exactly. The Chinese translation preserved both “next Friday” and “top three risks”. Selecting the line after pausing produced a DeepSeek reply that recommended checking test blockers, documentation and customer communication, and rollback and on-call plans. We verified the transcript, translation and answer in local meeting history. The microphone stayed off.
 - With system audio access granted, the isolated test app captured only its own Mandarin speech from the actual playback device. It received 1,029 packets in 11 seconds with a peak of 0.023923. Bailian transcribed a question about a project meeting at 3 PM the next day. DeepSeek returned an English translation and an automatic Chinese answer. The microphone stayed off. Two earlier command-line runs without usable speech were excluded from the passes.
-- Apple Silicon, long meetings, live speech, other sharing and recording clients, login items and distribution installs still need separate validation.
+- Apple silicon hardware, long meetings, live speech, other sharing and recording clients, login items and distribution installs still need separate validation.

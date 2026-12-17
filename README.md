@@ -13,13 +13,44 @@ Live transcription of the other side · first-person teleprompter answers · cap
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[简体中文](README.zh-CN.md) · [Download](#download) · [5-minute setup](#5-minute-setup) · [Features](#features) · [ASR Backends](#asr-backends) · [Development](#development) · [License](#license)
+[简体中文](README.zh-CN.md) · [Packages](#choose-a-package) · [Shortcuts](#record-a-keyboard-shortcut) · [macOS](#native-macos-app) · [Windows](#native-windows-app) · [Legacy downloads](#download) · [License](#license)
 
 </div>
 
-## Native macOS preview
+## Native desktop 0.3.0-rc.1
 
-Built and run on an Intel MacBook Pro with macOS 15.4. The preview requires macOS 14.2 or later. Rust handles the meeting window and workflow. A Swift bridge connects to the menu bar, Keychain and Core Audio. Optional local models need a separate Python environment and model files.
+Follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python. Local inference requires a separate Python environment and model files.
+
+![Bilingual transcript and suggested reply in the native app](docs/windows/native/meeting-en.png)
+
+### Choose a package
+
+Look for `0.3.0-rc.1` on [GitHub Releases](https://github.com/JWM0203/MeetingCopilot/releases). If it is not listed yet, use the build steps below. The `0.2.0-beta.2` download further down is the older Electron client.
+
+| Computer | Filename ending | Checks |
+| --- | --- | --- |
+| Windows x64 | `win-x64-setup.exe` or `win-x64.zip` | Install, reinstall, uninstall and portable package |
+| Intel Mac | `macos-x64.zip` | Run on macOS 15.4 |
+| Apple silicon Mac | `macos-arm64.zip` | arm64 binaries and ad hoc signature checked. Hardware validation pending. |
+
+Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
+
+### Record a keyboard shortcut
+
+Go to **Settings → More → Shortcuts and startup**. Click the current shortcut next to **Show / hide** or **Region capture**, press your combination, then select **Save**. Press `Esc` to cancel recording or Backspace to clear a binding. Plain letters stay available for typing. Choose a different combination if the two actions conflict or the OS rejects a shortcut.
+
+| Action | Windows default | Mac default |
+| --- | --- | --- |
+| Show or hide the window | `Ctrl+B` | `Ctrl+Option+B` |
+| Capture a region | `Ctrl+Shift+S` | `Ctrl+Option+S` |
+
+![Recording a global keyboard shortcut on Windows](docs/windows/native/shortcuts.gif)
+
+[Watch shortcut recording on Mac](docs/macos/native/shortcuts.gif) · [Release notes](CHANGELOG.md)
+
+## Native macOS app
+
+A Swift bridge connects the menu bar, Keychain and Core Audio. If the meeting is invisible over remote desktop, stop other screen shares, click the Dock icon or menu bar waveform and choose **Disable protection and show**. **Show window** preserves protection.
 
 ![Native Mac meeting view, audio settings, shortcuts and English replies](docs/macos/native/meeting.gif)
 
@@ -29,9 +60,9 @@ Under **Settings → Audio → Inputs**, set **On start** to **System audio** to
 
 [Build, test and audio setup](docs/macos/native/README.md) · [中文](docs/macos/native/README.zh-CN.md)
 
-## Native Windows preview
+## Native Windows app
 
-The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release.
+The installer and portable client use the same native profile. Quit the running native app before switching. Electron keeps its own profile and can stay installed for rollback.
 
 ![The Rust desktop switches between transcription, focus mode, light theme and an English answer](docs/windows/native/meeting.gif)
 
@@ -121,7 +152,7 @@ The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settin
 
 See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Short live samples passed with Bailian for speech, DeepSeek for translation and answers, and MiMo for vision. Cross-device meetings, sustained dual-input capture and live MiMo segment transcription still need validation.
 
-## 0.2.0-beta.2 — released November 2, 2026
+## Electron 0.2.0-beta.2 — released November 2, 2026
 
 - **Added:** optional multi-document RAG with per-session document scope (OFF by default), session-deletion undo and TXT export.
 - **Improved:** neutral light/dark glass UI, panel-only transparency with readable text, directly visible Translate/Answer controls and in-window hover hints.
@@ -141,6 +172,8 @@ Capture protection defaults to **ON for new profiles or a missing preference**; 
 Protection is best-effort, not guaranteed invisibility. Confirm the current state and test your actual sharing/recording app with harmless content before sharing sensitive notes. See [update details and verification limits](docs/user/FEEDBACK_FIXES.md).
 
 ## Download
+
+> The downloads, setup, features and development instructions below cover the legacy Electron client. See [native packages](#choose-a-package) for the new client.
 
 **Just want to use it?** Download the installer — no Node.js, no Python, no commands.
 **Want to hack on it?** Skip to [Development](#development) and run from source.

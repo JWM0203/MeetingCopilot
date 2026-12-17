@@ -1,4 +1,16 @@
-# Native Windows preview validation
+# Native Windows validation
+
+## 0.3.0-rc.1 on 2026-12-18
+
+The Windows package was built from `00f72b1` on top of the tested Windows snapshot `3f0e5aa`. The combined source tree was also tested separately. The native app uses the existing Windows profile location.
+
+- 123 tests passed and 10 were skipped on the packaging branch. The combined branch passed 124 tests with 10 skipped on Windows. The extra test covers meeting prompt behavior. Formatting and Clippy passed.
+- The two settings buttons were exercised with pointer and key events. Cases include a chord, duplicate aliases, a plain letter, a function key, Esc, Backspace, losing focus and an already registered action. In an isolated packaged window, the test posted F8 to the focused binding, verified the saved setting and OS registration, then dispatched the corresponding hotkey messages to that process and checked window hide and restore. This is a software-driven check.
+- With the test chords free, run `cargo run --locked --manifest-path native/Cargo.toml --example check_shortcuts` to register, swap, clear and re-register bindings against the OS. This briefly uses Ctrl+Alt+Shift+J and Ctrl+Alt+Shift+K on Windows.
+- The NSIS smoke test installed and reinstalled in an isolated directory, matched the portable payload, checked display affinity in both directions and after relaunch, then uninstalled while preserving a user-created sentinel. The packaged app exported 48 offline frames. See the [keyboard recording](shortcuts.gif) and [bilingual view](meeting.png).
+- Previous device, sharing and provider tests below refer to their respective earlier builds. This pass did not reopen live devices or send a new request to a model provider.
+
+## Earlier Windows checks
 
 Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `codex/windows-native`. The Electron baseline is `8989e0e`, followed by the input and package fixes in `78f4b97`. The release channel still serves the existing client.
 
