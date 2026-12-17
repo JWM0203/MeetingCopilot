@@ -36,6 +36,41 @@ def check_outline(hwnd):
         gdi.DeleteObject(region)
 
 
+def check_backdrop(hwnd):
+    """Check actual composited pixels. A rounded hit region alone can pass
+    even when the acrylic layer is a dark rectangle outside the client."""
+    l, t, r, b = gui.GetWindowRect(hwnd)
+    patch = gui.CreateWindowEx(
+        wc.WS_EX_NOACTIVATE | wc.WS_EX_TOOLWINDOW | wc.WS_EX_TOPMOST,
+        "STATIC", "", wc.WS_POPUP | wc.SS_BLACKRECT | wc.SS_NOTIFY,
+        l-24, t-24, r-l+48, b-t+48, 0, 0, 0, None,
+    )
+    try:
+        gui.SetWindowPos(patch, hwnd, 0, 0, 0, 0, wc.SWP_NOACTIVATE |
+                         wc.SWP_SHOWWINDOW | wc.SWP_NOMOVE | wc.SWP_NOSIZE)
+        gui.UpdateWindow(patch)
+        time.sleep(.45)
+        c.windll.dwmapi.DwmFlush()
+        assert gui.GetWindowRect(hwnd) == (l,t,r,b)
+        dc = gui.GetDC(0)
+        try:
+            for x, y, dx, dy in ((l,t,1,1), (r-1,t,-1,1), (r-1,b-1,-1,-1), (l,b-1,1,-1)):
+                def sample(n, owner):
+                    pt = (x + dx*n, y + dy*n)
+                    assert gui.WindowFromPoint(pt) == owner, ("Corner occluded", pt)
+                    color = gui.GetPixel(dc, *pt)
+                    assert 0 <= color <= 0xffffff
+                    return tuple((color >> shift) & 255 for shift in (0,8,16))
+                outside, corner, inside = sample(-1, patch), sample(0, patch), sample(18, hwnd)
+                # Allow a smooth system drop shadow but no abrupt step at (0,0).
+                assert max(abs(a-b) for a,b in zip(outside, corner)) <= 6, (outside, corner)
+                assert max(abs(a-b) for a,b in zip(outside, inside)) >= 12, (outside, inside)
+        finally:
+            gui.ReleaseDC(0, dc)
+    finally:
+        gui.DestroyWindow(patch)
+
+
 def sample_marker(hwnd, xy, expected):
     """Compare a single pixel over two system-color patches behind this app.
 
@@ -136,6 +171,16 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                 finally:
                     if "--position-pointer" in sys.argv and gui.GetCursorPos() == target:
                         win32api.SetCursorPos(saved)
+            if not expected and not change and not tray and not sample and not setup_phase:
+                for factor in (1, .9):
+                    if factor != 1:
+                        gui.SetWindowPos(hwnd, 0, 0, 0, round(width*factor), round(height*factor),
+                                         wc.SWP_NOACTIVATE | wc.SWP_NOMOVE | wc.SWP_NOZORDER)
+                        time.sleep(.6)
+                    check_outline(hwnd)
+                    check_backdrop(hwnd)
+                print("PASS: actual acrylic corner pixels before and after resize", flush=True)
+                return
             if tray:
                 # Post the exact shell callback to this process only. This
                 # exercises the overflow path even if Explorer hides the icon.
@@ -146,6 +191,9 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                         targets.append(window)
                 gui.EnumWindows(collect_tray, None)
                 assert len(targets) == 1
+                def thread(window):
+                    return win32process.GetWindowThreadProcessId(window)[0]
+                assert thread(targets[0]) != thread(hwnd), "Explorer shares the render thread"
                 def right_click(protected):
                     for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
                         gui.PostMessage(targets[0], 6002, 0, event)
@@ -159,6 +207,10 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                     gui.EnumWindows(collect_popup, None)
                     assert len(popups) == 1, "No standalone tray popup"
                     menu = popups[0]
+                    assert thread(menu) == thread(targets[0])
+                    l, t, r, b = gui.GetWindowRect(menu)
+                    scale = api.GetDpiForWindow(c.c_void_p(menu)) / 96
+                    assert abs(r-l-160*scale) <= 1 and abs(b-t-140*scale) <= 1, (r-l,b-t)
                     val = c.c_ulong()
                     assert api.GetWindowDisplayAffinity(c.c_void_p(menu), c.byref(val))
                     assert val.value == (17 if protected else 0), "Incorrect tray protection"
@@ -169,6 +221,17 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                         time.sleep(.05)
                     time.sleep(.55)
                     assert not gui.IsWindow(menu) or not gui.IsWindowVisible(menu)
+                for _ in range(3):
+                    right_click(expected)
+                    menu = right_click(expected)
+                    gui.PostMessage(menu, wc.WM_KEYDOWN, wc.VK_ESCAPE, 1)
+                    time.sleep(.2)
+                    assert not gui.IsWindow(menu)
+                    # A responsive Win32 pump alone does not prove egui handles input.
+                    for value in (not expected, expected):
+                        click(800, 29)
+                        check(value)
+                        assert preferences()["stealth"] == value
                 choose(right_click(expected), 1)  # Settings
                 click(894, 69)    # More
                 click(897, 148)   # Live protection
@@ -301,6 +364,8 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
     smoke(False,True)
     smoke(True,False)
     if "--check-compositor" in sys.argv:
+        seed(False, frost=True)
+        smoke(False, False)
         seed(True, setup=False)
         smoke(True,False,1)
         smoke(True,False,2)

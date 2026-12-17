@@ -140,7 +140,28 @@ pub fn crypt(bytes: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Clip the compositor's acrylic and the client to the same rounded outline.
+// A GDI region clips input and the client but Windows 11 can still compose
+// a rectangular acrylic surface behind it. Keep its system curve in sync.
+pub const WINDOW_RADIUS: u8 = 8;
+
+fn round_backdrop(hwnd: isize) {
+    use windows_sys::Win32::Graphics::Dwm::*;
+    for (attribute, value) in [
+        (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND as u32),
+        (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+    ] {
+        // On older systems the GDI region remains the fallback.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd as HWND,
+                attribute as u32,
+                std::ptr::from_ref(&value).cast(),
+                size_of_val(&value) as u32,
+            );
+        }
+    }
+}
+
 /// The window takes ownership of the region only when SetWindowRgn succeeds.
 pub fn clip_corners(hwnd: isize, width: i32, height: i32, radius: i32) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
@@ -157,6 +178,7 @@ pub fn clip_corners(hwnd: isize, width: i32, height: i32, radius: i32) -> bool {
             return false;
         }
     }
+    round_backdrop(hwnd);
     true
 }
 
@@ -177,6 +199,7 @@ pub fn glass(hwnd: isize, enabled: bool) {
                 size_of_val(&style) as u32,
             );
         }
+        round_backdrop(hwnd);
     }
 }
 

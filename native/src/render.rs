@@ -66,12 +66,16 @@ impl eframe::App for Desk {
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 let bounds = ui.max_rect();
-                const RADIUS: u8 = 12;
+                let radius = if self.demo {
+                    12
+                } else {
+                    platform::WINDOW_RADIUS
+                };
                 if self.demo {
                     showcase::backdrop(ui, bounds, blur)
                 } else {
                     let px = |v: f32| (v * ctx.pixels_per_point()).round() as i32;
-                    let outline = (px(bounds.width()), px(bounds.height()), px(RADIUS as f32));
+                    let outline = (px(bounds.width()), px(bounds.height()), px(radius as f32));
                     if self.outline != Some(outline)
                         && !self.hidden
                         && platform::clip_corners(self.hwnd, outline.0, outline.1, outline.2)
@@ -82,12 +86,12 @@ impl eframe::App for Desk {
                 }
                 ui.painter().rect_filled(
                     bounds,
-                    RADIUS,
+                    radius,
                     alpha(p.base, (a as f32 * 2.55).round() as u8),
                 );
                 ui.painter().rect_stroke(
                     bounds.shrink(0.5),
-                    RADIUS,
+                    radius,
                     Stroke::new(1., p.line),
                     egui::StrokeKind::Inside,
                 );

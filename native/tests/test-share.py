@@ -369,7 +369,7 @@ def fixture(folder, on):
                 assert not popup and not find_owned(TRAY_MENU, visible=True)
                 icon = find_owned("tray_icon_app")
                 assert icon, "Missing tray callback window"
-                # tray-icon obtains the click position via GetCursorPos. Only
+                # The popup reads the click position via GetCursorPos. Only
                 # move after the tray stage marker has reached the compositor.
                 assert c.windll.dwmapi.DwmFlush() == 0
                 idle(0.12)
@@ -388,8 +388,8 @@ def fixture(folder, on):
                 origin = [cursor[0] - x, cursor[1] - y]
                 scale = user.GetDpiForWindow(c.c_void_p(popup)) / 96
                 assert scale > 0
-                assert abs(right - left - 216 * scale) <= 3, ("Unexpected tray width", bounds)
-                assert abs(bottom - top - 188 * scale) <= 3, ("Unexpected tray height", bounds)
+                assert abs(right - left - 160 * scale) <= 3, ("Unexpected tray width", bounds)
+                assert abs(bottom - top - 140 * scale) <= 3, ("Unexpected tray height", bounds)
                 assert abs(right - origin[0]) <= 3 and abs(bottom + 6 * scale - origin[1]) <= 3, (
                     "Tray popup not anchored at callback cursor",
                     bounds,
@@ -400,7 +400,7 @@ def fixture(folder, on):
             elif action == "tray-hover":
                 assert popup and protection(popup)
                 _, _, width, height = gui.GetClientRect(popup)
-                point = (width // 2, round(height * 72 / 188))  # Settings row
+                point = (width // 2, round(height * 54 / 140))  # Settings row
                 assert gui.WindowFromPoint(gui.ClientToScreen(popup, point)) == popup
                 gui.PostMessage(popup, wc.WM_MOUSEMOVE, 0, api.MAKELONG(*point))
             elif action == "tray-escape":

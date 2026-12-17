@@ -315,9 +315,17 @@ impl Desk {
             b,
             egui::CornerRadius {
                 nw: 0,
-                ne: 12,
+                ne: if self.demo {
+                    12
+                } else {
+                    crate::platform::WINDOW_RADIUS
+                },
                 sw: 0,
-                se: 12,
+                se: if self.demo {
+                    12
+                } else {
+                    crate::platform::WINDOW_RADIUS
+                },
             },
             p.panel,
         );

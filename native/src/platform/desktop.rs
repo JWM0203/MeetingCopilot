@@ -1,4 +1,5 @@
-//! Both libraries dispatch Windows events through hidden windows on the UI thread.
+//! Hotkeys stay on the UI thread. Explorer and popup focus changes have their
+//! own message queue and can only post actions back to the main window.
 #[path = "desktop/popup.rs"]
 mod popup;
 use global_hotkey::{
@@ -6,34 +7,34 @@ use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
 };
 use std::{
-    cell::{Cell, RefCell},
-    sync::Once,
+    cell::RefCell,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Once,
+    },
+    time::Duration,
 };
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
-        WindowsAndMessaging::{
-            IsIconic, PostMessageW, ShowWindowAsync, SW_RESTORE, WM_CONTEXTMENU, WM_LBUTTONUP,
-            WM_NCDESTROY, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
-        },
+        WindowsAndMessaging::*,
     },
 };
 
 pub struct Desktop {
     pub warning: String,
-    tray: Option<TrayIcon>,
+    tray: Option<TrayWorker>,
+    events: mpsc::Receiver<Signal>,
     manager: Option<GlobalHotKeyManager>,
     bindings: Vec<(HotKey, &'static str)>,
 }
 
+#[derive(Clone)]
 struct Inbox {
-    hwnd: HWND,
-    events: Vec<Signal>,
-    right_pressed: bool,
-    menu: popup::Options,
-    open_menu: fn(popup::Options),
+    hwnd: isize,
+    events: mpsc::Sender<Signal>,
 }
 
 enum Signal {
@@ -41,107 +42,161 @@ enum Signal {
     Hotkey(u32),
 }
 
-// The libraries accept a handler only once. Replacing Desktop when settings
-// change must replace the recipient too, without retaining an old HWND.
 thread_local! {
     static INBOX: RefCell<Option<Inbox>> = const { RefCell::new(None) };
-    static TRAY_CLICK_SEEN: Cell<bool> = const { Cell::new(false) };
 }
 
 fn deliver(signal: Signal) {
     let restore = matches!(signal, Signal::Action("show" | "settings" | "audio"));
-    let hwnd = INBOX.with_borrow_mut(|slot| {
-        let inbox = slot.as_mut()?;
-        inbox.events.push(signal);
-        Some(inbox.hwnd)
+    let hwnd = INBOX.with_borrow(|slot| {
+        let inbox = slot.as_ref()?;
+        inbox.events.send(signal).ok()?;
+        Some(inbox.hwnd as HWND)
     });
     let Some(hwnd) = hwnd else { return };
     unsafe {
-        // A minimized winit viewport can skip painting until it is restored.
-        // The app handles hidden/cloaked windows itself on the next update.
         if restore && IsIconic(hwnd) != 0 {
             ShowWindowAsync(hwnd, SW_RESTORE);
         }
-        // Hidden windows receive no regular paint notifications. Explicitly
-        // queue one so winit runs the next update even with no active timer.
+        // Hidden windows receive no regular paints. Explicitly wake winit.
         PostMessageW(hwnd, WM_PAINT, 0, 0);
     }
 }
 
-fn tray_click(button: MouseButton, state: MouseButtonState) {
-    match button {
-        MouseButton::Left if state == MouseButtonState::Up => {
-            popup::close();
-            deliver(Signal::Action("show"));
-        }
-        MouseButton::Right => {
-            // Windows may dismiss the overflow flyout before we see Up.
-            // Also accept an Up on its own, but never reopen a menu on release.
-            let down = state == MouseButtonState::Down;
-            let request = INBOX.with_borrow_mut(|slot| {
-                let inbox = slot.as_mut()?;
-                let paired = std::mem::replace(&mut inbox.right_pressed, down) && !down;
-                (!paired).then_some((inbox.open_menu, inbox.menu, inbox.hwnd))
-            });
-            if let Some((open, mut options, hwnd)) = request {
-                options.hidden |= unsafe { IsIconic(hwnd) != 0 };
-                // A protection toggle may have happened since the last egui
-                // update. Never open an unprotected menu on an unknown readback.
-                options.protected |= crate::platform::protected(hwnd as isize) != Some(false);
-                open(options);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn tray_event(event: TrayIconEvent) {
-    let (button, state) = match event {
-        TrayIconEvent::Click {
-            button,
-            button_state,
-            ..
-        } => (button, button_state),
-        TrayIconEvent::DoubleClick { button, .. } => (button, MouseButtonState::Down),
-        _ => return,
-    };
-    TRAY_CLICK_SEEN.set(true);
-    tray_click(button, state);
-}
-
-// tray-icon 0.21's private WM_USER_TRAYICON. Its Windows handler drops the
-// entire click if Explorer cannot supply the icon bounds. We use the cursor
-// instead. Always run the library first, and only recover a
-// missed click on this tray icon's own hidden HWND.
+// tray-icon 0.21's WM_USER_TRAYICON. Handle mouse notifications directly:
+// its default handler synchronously asks Explorer for bounds on every move
+// and may drop a click entirely when the overflow flyout is closing.
 const WM_TRAY_CALLBACK: u32 = 6002;
+const OPEN_MENU: u32 = WM_APP + 1;
+const TRAY_STATE: u32 = WM_APP + 2;
+const STOP_TRAY: u32 = WM_APP + 3;
 
-unsafe extern "system" fn tray_fallback(
+unsafe extern "system" fn tray_proc(
     hwnd: HWND,
     msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
+    wp: WPARAM,
+    lp: LPARAM,
     id: usize,
     _: usize,
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
-        RemoveWindowSubclass(hwnd, Some(tray_fallback), id);
+        RemoveWindowSubclass(hwnd, Some(tray_proc), id);
     }
     if msg != WM_TRAY_CALLBACK {
-        return DefSubclassProc(hwnd, msg, wparam, lparam);
+        return DefSubclassProc(hwnd, msg, wp, lp);
     }
-    let previous = TRAY_CLICK_SEEN.replace(false);
-    let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-    if !TRAY_CLICK_SEEN.replace(previous) {
-        match lparam as u32 {
-            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
-                tray_click(MouseButton::Right, MouseButtonState::Down)
-            }
-            WM_RBUTTONUP | WM_CONTEXTMENU => tray_click(MouseButton::Right, MouseButtonState::Up),
-            WM_LBUTTONUP => tray_click(MouseButton::Left, MouseButtonState::Up),
-            _ => {}
+    // Let Explorer finish its button sequence before a popup takes focus.
+    match lp as u32 {
+        WM_RBUTTONUP | WM_CONTEXTMENU => {
+            PostMessageW(hwnd, OPEN_MENU, 0, 0);
+        }
+        WM_LBUTTONUP => {
+            popup::close();
+            deliver(Signal::Action("show"));
+        }
+        _ => {}
+    }
+    0
+}
+
+struct TrayWorker {
+    hwnd: HWND,
+    available: Arc<AtomicBool>,
+    state: mpsc::Sender<popup::Options>,
+    menu: popup::Options,
+}
+
+const INITIAL: popup::Options = popup::Options {
+    en: false,
+    light: false,
+    protected: true,
+    hidden: false,
+};
+
+impl TrayWorker {
+    fn start(inbox: Inbox) -> Option<Self> {
+        let (ready, receiver) = mpsc::sync_channel(0);
+        let (state, updates) = mpsc::channel();
+        let available = Arc::new(AtomicBool::new(false));
+        let live = available.clone();
+        std::thread::Builder::new()
+            .name("tray".into())
+            .spawn(move || {
+                let Ok(tray) = tray_icon() else { return };
+                let hwnd = tray.window_handle();
+                let main = inbox.hwnd;
+                INBOX.replace(Some(inbox));
+                if ready.send(hwnd as isize).is_err() {
+                    return;
+                }
+                let mut options = INITIAL;
+                unsafe {
+                    // Keep the last-restore-path check off the render thread too.
+                    let timer = SetTimer(hwnd, 0x4d43, 3000, None);
+                    live.store(tray.rect().is_some(), Ordering::Release);
+                    let mut msg = std::mem::zeroed();
+                    while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                        if msg.hwnd == hwnd {
+                            match msg.message {
+                                STOP_TRAY => break,
+                                TRAY_STATE => {
+                                    if let Some(next) = updates.try_iter().last() {
+                                        options = next;
+                                        popup::close();
+                                    }
+                                    continue;
+                                }
+                                OPEN_MENU => {
+                                    let mut current = options;
+                                    current.hidden |= IsIconic(main as HWND) != 0;
+                                    current.protected |=
+                                        crate::platform::protected(main) != Some(false);
+                                    popup::open(current);
+                                    continue;
+                                }
+                                WM_TIMER if msg.wParam == timer => {
+                                    live.store(tray.rect().is_some(), Ordering::Release);
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    KillTimer(hwnd, timer);
+                }
+                live.store(false, Ordering::Release);
+                popup::close();
+                INBOX.take();
+            })
+            .ok()?;
+        let hwnd = receiver.recv_timeout(Duration::from_secs(1)).ok()? as HWND;
+        Some(Self {
+            hwnd,
+            available,
+            state,
+            menu: INITIAL,
+        })
+    }
+
+    fn update(&mut self, options: popup::Options) {
+        if self.menu != options
+            && self.state.send(options).is_ok()
+            && unsafe { PostMessageW(self.hwnd, TRAY_STATE, 0, 0) } != 0
+        {
+            self.menu = options;
         }
     }
-    result
+}
+
+impl Drop for TrayWorker {
+    fn drop(&mut self) {
+        // Never wait for Explorer or a pending activation from the UI thread.
+        unsafe {
+            PostMessageW(self.hwnd, STOP_TRAY, 0, 0);
+        }
+    }
 }
 
 fn install_handlers() {
@@ -152,7 +207,6 @@ fn install_handlers() {
                 deliver(Signal::Hotkey(event.id()));
             }
         }));
-        TrayIconEvent::set_event_handler(Some(tray_event));
     });
 }
 
@@ -166,9 +220,8 @@ fn tray_icon() -> Result<TrayIcon, Box<dyn std::error::Error>> {
         .with_icon(icon)
         .with_menu_on_left_click(false)
         .build()?;
-    // The normal TrayIconEvent handler still works if subclassing is unavailable.
-    unsafe {
-        SetWindowSubclass(tray.window_handle(), Some(tray_fallback), 1, 0);
+    if unsafe { SetWindowSubclass(tray.window_handle(), Some(tray_proc), 1, 0) } == 0 {
+        return Err("Unable to attach tray listener".into());
     }
     Ok(tray)
 }
@@ -204,9 +257,16 @@ impl Desktop {
     pub fn new(hwnd: isize, toggle: &str, shot: &str) -> Self {
         install_handlers();
         let mut warnings = Vec::new();
-        let tray = tray_icon()
-            .map_err(|_| warnings.push("托盘不可用 · Tray unavailable".into()))
-            .ok();
+        let (sender, events) = mpsc::channel();
+        let inbox = Inbox {
+            hwnd,
+            events: sender,
+        };
+        INBOX.replace(Some(inbox.clone()));
+        let tray = TrayWorker::start(inbox);
+        if tray.is_none() {
+            warnings.push("托盘不可用 · Tray unavailable".into());
+        }
         let mut bindings = Vec::new();
         let manager = GlobalHotKeyManager::new()
             .map_err(|_| warnings.push("快捷键不可用 · Shortcuts unavailable".into()))
@@ -232,19 +292,8 @@ impl Desktop {
                 bindings.push((key, action));
             }
         }
-        INBOX.replace(Some(Inbox {
-            hwnd: hwnd as HWND,
-            events: Vec::new(),
-            right_pressed: false,
-            menu: popup::Options {
-                en: false,
-                light: false,
-                protected: true,
-                hidden: false,
-            },
-            open_menu: popup::open,
-        }));
         Self {
+            events,
             warning: warnings.join("\n"),
             tray,
             manager,
@@ -257,7 +306,9 @@ impl Desktop {
     }
 
     pub fn tray_available(&self) -> bool {
-        self.tray.as_ref().and_then(TrayIcon::rect).is_some()
+        self.tray
+            .as_ref()
+            .is_some_and(|tray| tray.available.load(Ordering::Acquire))
     }
 
     pub fn set_tray_state(&mut self, en: bool, light: bool, protected: bool, hidden: bool) {
@@ -267,23 +318,14 @@ impl Desktop {
             protected,
             hidden,
         };
-        let changed = INBOX.with_borrow_mut(|slot| {
-            slot.as_mut()
-                .is_some_and(|inbox| std::mem::replace(&mut inbox.menu, options) != options)
-        });
-        if changed {
-            popup::close();
+        if let Some(tray) = &mut self.tray {
+            tray.update(options);
         }
     }
 
     pub fn poll(&mut self) -> Vec<String> {
-        let signals = INBOX.with_borrow_mut(|slot| {
-            slot.as_mut()
-                .map(|inbox| std::mem::take(&mut inbox.events))
-                .unwrap_or_default()
-        });
-        signals
-            .into_iter()
+        self.events
+            .try_iter()
             .filter_map(|signal| match signal {
                 Signal::Action(action) => Some(action),
                 Signal::Hotkey(id) => self
@@ -299,7 +341,6 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
-        popup::close();
         INBOX.take();
         if let Some(manager) = self.manager.as_ref() {
             for (key, _) in &self.bindings {
@@ -312,7 +353,7 @@ impl Drop for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows_sys::{w, Win32::UI::WindowsAndMessaging::*};
+    use windows_sys::w;
 
     #[test]
     fn shortcuts_do_not_capture_plain_typing() {
@@ -350,19 +391,13 @@ mod tests {
     }
 
     pub(super) fn test_desktop(hwnd: HWND) -> Desktop {
+        let (sender, events) = mpsc::channel();
         INBOX.replace(Some(Inbox {
-            hwnd,
-            events: Vec::new(),
-            right_pressed: false,
-            menu: popup::Options {
-                en: false,
-                light: false,
-                protected: true,
-                hidden: false,
-            },
-            open_menu: |_| deliver(Signal::Action("test-open")),
+            hwnd: hwnd as isize,
+            events: sender,
         }));
         Desktop {
+            events,
             warning: String::new(),
             tray: None,
             manager: None,
@@ -401,67 +436,31 @@ mod tests {
         }
     }
 
-    // Emulate the library with (wparam = 1) and without (0) a valid tray
-    // rect. Neither the taskbar nor an existing application is touched.
-    unsafe extern "system" fn test_tray(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-        id: usize,
-        _: usize,
-    ) -> LRESULT {
-        if msg == WM_NCDESTROY {
-            RemoveWindowSubclass(hwnd, Some(test_tray), id);
-        }
-        if msg == WM_TRAY_CALLBACK && wparam == 1 {
-            tray_event(TrayIconEvent::Click {
-                id: Default::default(),
-                position: Default::default(),
-                rect: Default::default(),
-                button: MouseButton::Right,
-                button_state: if lparam as u32 == WM_RBUTTONDOWN {
-                    MouseButtonState::Down
-                } else {
-                    MouseButtonState::Up
-                },
-            });
-        }
-        DefSubclassProc(hwnd, msg, wparam, lparam)
-    }
-
     #[test]
-    fn right_click_opens_once_even_if_explorer_loses_the_icon_bounds() {
+    fn right_click_defers_focus_until_release_without_querying_explorer() {
         let main = hidden_window();
         let tray = hidden_window();
         let mut desktop = test_desktop(main);
         unsafe {
-            assert_ne!(SetWindowSubclass(tray, Some(test_tray), 1, 0), 0);
-            assert_ne!(SetWindowSubclass(tray, Some(tray_fallback), 2, 0), 0);
-        }
-        let click = |has_rect, event| unsafe {
-            SendMessageW(tray, WM_TRAY_CALLBACK, has_rect, event as LPARAM)
-        };
-        for (down, up) in [(1, 1), (1, 0), (0, 1), (0, 0)] {
-            click(down, WM_RBUTTONDOWN);
-            assert_eq!(desktop.poll(), ["test-open"]);
-            click(up, WM_RBUTTONUP);
-            assert!(desktop.poll().is_empty());
-        }
-        click(0, WM_RBUTTONUP);
-        click(0, WM_CONTEXTMENU);
-        click(0, WM_LBUTTONDOWN);
-        click(0, WM_LBUTTONUP);
-        click(0, WM_MOUSEMOVE);
-        click(0, WM_MBUTTONUP);
-        assert_eq!(desktop.poll(), ["test-open", "test-open", "show"]);
-        unsafe {
-            let mut msg = std::mem::zeroed();
-            assert_ne!(
-                PeekMessageW(&mut msg, main, WM_PAINT, WM_PAINT, PM_REMOVE),
-                0
-            );
-            assert_eq!(msg.hwnd, main);
+            assert_ne!(SetWindowSubclass(tray, Some(tray_proc), 2, 0), 0);
+            let click = |event| SendMessageW(tray, WM_TRAY_CALLBACK, 0, event as LPARAM);
+            let pending = || {
+                let mut msg = std::mem::zeroed();
+                PeekMessageW(&mut msg, tray, OPEN_MENU, OPEN_MENU, PM_REMOVE) != 0
+            };
+            for _ in 0..20 {
+                click(WM_MOUSEMOVE);
+                click(WM_RBUTTONDOWN);
+                assert!(!pending());
+                click(WM_RBUTTONUP);
+                assert!(pending());
+                assert!(!pending());
+                assert!(desktop.poll().is_empty());
+            }
+            click(WM_CONTEXTMENU);
+            assert!(pending());
+            click(WM_LBUTTONUP);
+            assert_eq!(desktop.poll(), ["show"]);
             assert_eq!(IsWindowVisible(main), 0);
             DestroyWindow(tray);
             DestroyWindow(main);

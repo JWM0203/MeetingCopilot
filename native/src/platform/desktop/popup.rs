@@ -19,9 +19,12 @@ use windows_sys::{
 unsafe extern "system" {
     fn GetDpiForWindow(hwnd: HWND) -> u32;
 }
-const WIDTH: i32 = 216;
-const HEIGHT: i32 = 188;
-const TOPS: [i32; 4] = [8, 52, 92, 140];
+const WIDTH: i32 = 160;
+const HEIGHT: i32 = 140;
+const ROW_HEIGHT: i32 = 30;
+const INSET: i32 = 4;
+const TOPS: [i32; 4] = [5, 39, 69, 105];
+const DIVIDERS: [i32; 2] = [37, 102];
 const CLASS: *const u16 = w!("MeetingCopilot.TrayMenu");
 const MOUSE_LEAVE: u32 = 0x02a3;
 
@@ -89,11 +92,11 @@ fn placement(cursor: POINT, work: RECT, dpi: i32) -> RECT {
 }
 
 fn hit(dpi: i32, x: i32, y: i32) -> Option<usize> {
-    if !(px(dpi, 6)..px(dpi, WIDTH - 6)).contains(&x) {
+    if !(px(dpi, INSET)..px(dpi, WIDTH - INSET)).contains(&x) {
         return None;
     }
     TOPS.iter()
-        .position(|&top| (px(dpi, top)..px(dpi, top + 40)).contains(&y))
+        .position(|&top| (px(dpi, top)..px(dpi, top + ROW_HEIGHT)).contains(&y))
 }
 
 pub(super) fn close() {
@@ -162,7 +165,7 @@ pub(super) fn open(options: Options) {
             DestroyWindow(hwnd);
             return;
         }
-        let radius = px(dpi, 20);
+        let radius = px(dpi, 16);
         let shape = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius, radius);
         if !shape.is_null() && SetWindowRgn(hwnd, shape, 0) == 0 {
             DeleteObject(shape);
@@ -207,12 +210,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             MENU.set(None);
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
-        WM_KILLFOCUS | WM_CANCELMODE | WM_CLOSE => {
+        WM_CLOSE => {
             close();
             return 0;
         }
-        WM_ACTIVATE if wp as u16 == WA_INACTIVE as u16 => {
-            close();
+        // Never destroy the focused window during Win32 focus transfer.
+        WM_KILLFOCUS | WM_CANCELMODE | WM_ACTIVATE
+            if msg != WM_ACTIVATE || wp as u16 == WA_INACTIVE as u16 =>
+        {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
             return 0;
         }
         WM_KEYDOWN => match wp as u16 {
@@ -304,30 +310,30 @@ unsafe fn paint(menu: Menu) {
     SelectObject(dc, GetStockObject(DC_PEN));
     SetDCBrushColor(dc, bg);
     SetDCPenColor(dc, line);
-    RoundRect(dc, 0, 0, w, h, s(20), s(20));
-    for y in [50, 136] {
-        MoveToEx(dc, s(16), s(y), null_mut());
-        LineTo(dc, w - s(16), s(y));
+    RoundRect(dc, 0, 0, w, h, s(16), s(16));
+    for y in DIVIDERS {
+        MoveToEx(dc, s(12), s(y), null_mut());
+        LineTo(dc, w - s(12), s(y));
     }
     let labels = font(
-        s(14),
+        s(13),
         if menu.options.en {
             w!("Segoe UI")
         } else {
             w!("Microsoft YaHei UI")
         },
     );
-    let icons = font(s(16), w!("Segoe MDL2 Assets"));
+    let icons = font(s(14), w!("Segoe MDL2 Assets"));
     SetBkMode(dc, TRANSPARENT as i32);
     for (i, (action, label, glyph)) in menu.options.rows().into_iter().enumerate() {
         let top = s(TOPS[i]);
-        let bottom = s(TOPS[i] + 40);
+        let bottom = s(TOPS[i] + ROW_HEIGHT);
         if menu.hover == Some(i) {
             SetDCBrushColor(dc, hover);
             SetDCPenColor(dc, hover);
-            RoundRect(dc, s(6), top, w - s(6), bottom, s(12), s(12));
+            RoundRect(dc, s(INSET), top, w - s(INSET), bottom, s(10), s(10));
         }
-        for (value, face, left, color) in [(glyph, icons, 20, icon), (label, labels, 50, text)] {
+        for (value, face, left, color) in [(glyph, icons, 14, icon), (label, labels, 37, text)] {
             SelectObject(dc, face);
             SetTextColor(
                 dc,
@@ -393,12 +399,12 @@ mod tests {
             assert_eq!((upper.left, upper.top), (-1920 + s(4), -599 + s(6)));
             let taskbar = placement(POINT { x: -1, y: 460 }, work, dpi);
             assert_eq!((taskbar.right, taskbar.bottom), (-s(4), 440 - s(4)));
-            for (i, y) in [28, 72, 112, 160].into_iter().enumerate() {
-                assert_eq!(hit(dpi, s(108), s(y)), Some(i));
+            for (i, y) in [20, 54, 84, 120].into_iter().enumerate() {
+                assert_eq!(hit(dpi, s(WIDTH / 2), s(y)), Some(i));
                 assert_eq!(hit(dpi, -1, s(y)), None);
             }
-            for y in [0, 50, 136, HEIGHT] {
-                assert_eq!(hit(dpi, s(108), s(y)), None);
+            for y in [0, 37, 102, HEIGHT] {
+                assert_eq!(hit(dpi, s(WIDTH / 2), s(y)), None);
             }
         }
     }
@@ -448,10 +454,17 @@ mod tests {
                 pressed: Some(2),
                 ..MENU.get().unwrap()
             }));
-            window_proc(hwnd, WM_LBUTTONUP, 0, (112 << 16) | 108);
+            window_proc(hwnd, WM_LBUTTONUP, 0, (84 << 16) | 80);
             assert_eq!(desktop.poll(), ["audio"]);
             let hwnd = menu(OPTIONS);
             window_proc(hwnd, WM_KILLFOCUS, 0, 0);
+            let mut msg = zeroed();
+            assert_ne!(
+                PeekMessageW(&mut msg, hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE),
+                0
+            );
+            assert!(MENU.get().is_some());
+            window_proc(hwnd, msg.message, msg.wParam, msg.lParam);
             assert!(MENU.get().is_none() && desktop.poll().is_empty());
             assert_eq!(IsWindowVisible(main), 0);
             DestroyWindow(main);
