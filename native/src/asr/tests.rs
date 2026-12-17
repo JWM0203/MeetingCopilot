@@ -144,6 +144,7 @@ fn segmented_wav_sent_only_for_voice_and_flushes_on_stop() {
         assert!(headers.contains("post /v1/chat/completions http/1.1"));
         assert!(headers.contains("authorization: bearer sample-segment"));
         assert_eq!(body["model"], "mock");
+        assert!(body.get("asr_options").is_none());
         let part = &body["messages"][0]["content"][0]["input_audio"];
         assert_eq!(part["format"], "wav");
         let wav = STANDARD.decode(part["data"].as_str().unwrap()).unwrap();
@@ -253,6 +254,8 @@ fn realtime_gate_duplex_partial_then_final_after_stop() {
     let (events, collector) = collector(false);
     engine.listen(blocks, "zh", &events).unwrap();
     mock.join().unwrap();
+    assert_eq!(collector.try_recv().unwrap()["kind"], "asrConnecting");
+    assert_eq!(collector.try_recv().unwrap()["kind"], "asrConnected");
     let p = collector.try_recv().unwrap();
     assert_eq!(p["kind"], "partial");
     assert_eq!(p["me"], false);
@@ -261,6 +264,251 @@ fn realtime_gate_duplex_partial_then_final_after_stop() {
     assert_eq!(last["text"], "完成");
     assert_eq!(last["start"], 5000);
     assert_eq!(last["end"], 5480);
+}
+
+#[test]
+fn speech_is_not_filtered_by_its_first_words() {
+    let (events, queue) = collector(true);
+    for text in [
+        "谢谢大家",
+        "谢谢大家，下面开始讨论。",
+        "订阅费用怎么计算？",
+        "转发到群里。",
+        "Thanks for watching the dashboard today.",
+    ] {
+        assert!(!whisper_boilerplate(text));
+        events.text(true, text, 200, 500, 100);
+        let e = queue.try_recv().unwrap();
+        assert_eq!(e["kind"], "segment");
+        assert_eq!(e["text"], text);
+    }
+    assert!(whisper_boilerplate("谢谢观看。"));
+    assert!(whisper_boilerplate("Thanks for watching!"));
+    events.text(true, "。", 0, 800, 0);
+    assert_eq!(queue.try_recv().unwrap()["kind"], "partial");
+}
+
+#[test]
+fn mimo_uses_selected_language_and_rejects_empty_sample_results() {
+    for lang in ["zh", "en", "auto"] {
+        let (listener, addr) = server();
+        let mock = thread::spawn(move || {
+            let mut reader = BufReader::new(accept(listener));
+            let (headers, request) = http_request(&mut reader);
+            assert!(headers.starts_with("post /v1/chat/completions http/1.1"));
+            assert_eq!(request["model"], "mimo-v2.5-asr");
+            assert_eq!(request["asr_options"]["language"], lang);
+            assert_eq!(request["stream"], false);
+            let audio = &request["messages"][0]["content"][0]["input_audio"];
+            assert_eq!(audio["format"], "wav");
+            let bytes = STANDARD.decode(audio["data"].as_str().unwrap()).unwrap();
+            assert_eq!(&bytes[..4], b"RIFF");
+            let text = if lang == "auto" { "  " } else { "测试" };
+            let body = json!({"choices":[{"finish_reason":"stop","index":0,
+                "message":{"content":text,"role":"assistant"}}]})
+            .to_string();
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let ep = Endpoint::at(
+            &format!("http://{addr}/v1/chat/completions"),
+            "mimo-v2.5-asr",
+        );
+        let cloud = Cloud::new(ep).unwrap();
+        if lang == "auto" {
+            assert!(cloud.probe(lang).unwrap_err().contains("No transcript"));
+        } else {
+            assert_eq!(cloud.transcribe(&[0.2; 8000], lang).unwrap(), "测试");
+        }
+        mock.join().unwrap();
+    }
+}
+
+#[test]
+fn delayed_realtime_words_arrive_during_input_stall_and_before_stop() {
+    let (listener, addr) = server();
+    let mock = thread::spawn(move || {
+        let mut ws = tungstenite::accept(accept(listener)).unwrap();
+        let start: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        let id = start["header"]["task_id"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert_eq!(start["header"]["streaming"], "duplex");
+        assert_eq!(start["payload"]["model"], "fun-asr-realtime");
+        assert_eq!(
+            start["payload"]["parameters"]["language_hints"],
+            json!(["en"])
+        );
+        let event = |event: &str| {
+            Message::text(json!({"header":{"task_id":id,"event":event},"payload":{}}).to_string())
+        };
+        let sentence = |task: &str, text: &str, end: bool, heartbeat: bool| {
+            Message::text(
+                json!({
+                    "header":{"task_id":task,"event":"result-generated","attributes":{}},
+                    "payload":{"output":{"sentence":{
+                        "begin_time":0,"end_time":if end {Some(50)} else {None},
+                        "text":text,"heartbeat":heartbeat,"sentence_end":end,
+                        "sentence_id":if heartbeat {0} else {1}
+                    }},"usage":null}
+                })
+                .to_string(),
+            )
+        };
+        // Task::wait uses short 200 ms reads. A slow acknowledgement is
+        // allowed and must not immediately end the whole recognition task.
+        thread::sleep(Duration::from_millis(260));
+        ws.send(event("task-started")).unwrap();
+        assert_eq!(ws.read().unwrap().into_data().len(), 2 * 800);
+        // Both replies come after the opportunistic socket read has timed out.
+        // No more input is sent until the receiver actually sees both replies.
+        thread::sleep(Duration::from_millis(120));
+        ws.send(sentence("other", "wrong task", true, false))
+            .unwrap();
+        ws.send(sentence(id, "heartbeat", false, true)).unwrap();
+        ws.send(sentence(id, "谢", false, false)).unwrap();
+        thread::sleep(Duration::from_millis(160));
+        ws.send(sentence(id, "谢谢大家", true, false)).unwrap();
+        let finish: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(finish["header"]["action"], "finish-task");
+        assert_eq!(finish["header"]["task_id"], id);
+        ws.send(event("task-finished")).unwrap();
+    });
+    let mut ep = Endpoint::at(
+        &format!("ws://{addr}/api-ws/v1/inference"),
+        "fun-asr-realtime",
+    );
+    ep.key = "fake-stream".into();
+    let (events, queue) = collector(false);
+    let (tx, packets) = mpsc::channel();
+    let decoder = thread::spawn(move || {
+        let mut engine = Engine::Realtime(Box::new(Realtime::new(ep, "en".into(), false)), None);
+        engine.listen(packets, "en", &events)
+    });
+    tx.send(input::Packet {
+        samples: vec![0.25; 800],
+        end: 5000,
+    })
+    .unwrap();
+    let next = || queue.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(next()["kind"], "asrConnecting");
+    assert_eq!(next()["kind"], "asrConnected");
+    let partial = next();
+    assert_eq!(partial["kind"], "partial");
+    assert_eq!(partial["text"], "谢");
+    let final_sentence = next();
+    assert_eq!(final_sentence["kind"], "segment");
+    assert_eq!(final_sentence["text"], "谢谢大家");
+    assert_eq!(final_sentence["end"], 5000);
+    assert_eq!(final_sentence["me"], false);
+    drop(tx);
+    decoder.join().unwrap().unwrap();
+    mock.join().unwrap();
+    assert!(queue.try_recv().is_err());
+}
+
+#[test]
+fn realtime_finishes_after_idle_and_reopens_for_the_next_speaker_turn() {
+    let (listener, addr) = server();
+    let mock = thread::spawn(move || {
+        let mut last_id = String::new();
+        for words in ["第一句", "第二句"] {
+            let mut ws = tungstenite::accept(accept(listener.try_clone().unwrap())).unwrap();
+            let start: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+            let id = start["header"]["task_id"].as_str().unwrap();
+            assert_ne!(last_id, id);
+            last_id = id.to_owned();
+            let event = |name: &str| {
+                Message::text(json!({"header":{"task_id":id,"event":name}}).to_string())
+            };
+            ws.send(event("task-started")).unwrap();
+            let mut size = 0;
+            loop {
+                match ws.read().unwrap() {
+                    Message::Binary(data) => size += data.len(),
+                    Message::Text(data) => {
+                        let finish: Value = serde_json::from_str(&data).unwrap();
+                        assert_eq!(finish["header"]["action"], "finish-task");
+                        assert_eq!(finish["header"]["task_id"], id);
+                        break;
+                    }
+                    _ => panic!("unexpected packet"),
+                }
+            }
+            assert_eq!(size, if words == "第一句" { 161_600 } else { 1600 } * 2);
+            thread::sleep(Duration::from_millis(240));
+            ws.send(Message::text(json!({
+                "header":{"event":"result-generated","task_id":id},
+                "payload":{"output":{"sentence":{"text":words,"end_time":100,"sentence_end":true}}}
+            }).to_string())).unwrap();
+            ws.send(event("task-finished")).unwrap();
+        }
+    });
+    let ep = Endpoint::at(&format!("ws://{addr}"), "paraformer-realtime-v2");
+    let mut stream = Realtime::new(ep, "auto".into(), false);
+    let (events, queue) = collector(false);
+    stream.push(&[0.3; 1600], 100, &events).unwrap();
+    // Supply 10 s of silence in the stream's own clock, without a wall-clock wait.
+    for i in 1..=100 {
+        stream.push(&[0.; 1600], 100 + i * 100, &events).unwrap();
+    }
+    assert!(!stream.is_open());
+    stream.push(&[0.3; 1600], 10200, &events).unwrap();
+    stream.flush(&events).unwrap();
+    mock.join().unwrap();
+    let all: Vec<Value> = queue.try_iter().collect();
+    let kinds: Vec<_> = all.iter().map(|v| v["kind"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "asrConnecting",
+            "asrConnected",
+            "segment",
+            "asrWaiting",
+            "asrConnecting",
+            "asrConnected",
+            "segment"
+        ]
+    );
+    assert_eq!(all[2]["text"], "第一句");
+    assert_eq!(all[6]["text"], "第二句");
+    assert_eq!(all[6]["end"], 10200);
+}
+
+#[test]
+fn bailian_rejected_handshake_exposes_status_but_no_audio_or_body() {
+    let (listener, addr) = server();
+    let mock = thread::spawn(move || {
+        let mut reader = BufReader::new(accept(listener));
+        loop {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        reader.get_mut().write_all(
+            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
+        ).unwrap();
+    });
+    let mut ep = Endpoint::at(
+        &format!("ws://{addr}/api-ws/v1/inference"),
+        "fun-asr-realtime",
+    );
+    ep.key = "example-key".into();
+    let mut stream = Realtime::new(ep, "auto".into(), false);
+    let (events, queue) = collector(false);
+    let error = stream.push(&[0.3; 1600], 100, &events).unwrap_err();
+    mock.join().unwrap();
+    assert!(error.contains("401") && error.contains("INVALID_KEY"));
+    assert!(!error.contains("example-key") && !error.contains("secret"));
+    assert_eq!(queue.try_recv().unwrap()["kind"], "asrConnecting");
+    assert!(queue.try_recv().is_err());
+    assert!(!stream.is_open());
 }
 
 #[test]
@@ -349,7 +597,7 @@ fn silent_input_does_not_open_any_cloud_connection() {
                 end: now(),
             })
             .unwrap();
-            Ok(())
+            Ok(false)
         })
         .unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -483,7 +731,8 @@ fn cached_local_model_recognizes_bundled_speech() {
                 .unwrap();
             }
             ready.send(()).unwrap();
-            Ok(())
+            stop.store(true, Ordering::Release);
+            Ok(true)
         },
     )
     .unwrap();

@@ -53,9 +53,15 @@ pub struct Input {
     pub level: f32,
     pub partial: String,
     pub started: bool,
+    pub signal: String,
+    pub connecting: bool,
+    pub connected: bool,
+    pub error: String,
+    pub segments: usize,
     pub processing: Option<bool>,
     pub info: String,
     pub stopping: bool,
+    pub local_tail: bool,
     pub switch_mic: bool,
     pub stamp: u64,
     pub origin: String,
@@ -85,6 +91,8 @@ pub struct Desk {
     pub previews: [crate::device_preview::Preview; 2],
     pub latencies: VecDeque<u64>,
     preview_mic: String,
+    pub preview_output: String,
+    pub outputs: Vec<String>,
     pub prompt: String,
     pub chosen: Option<u64>,
     pub range: Option<((u64, usize), (u64, usize))>,
@@ -116,6 +124,7 @@ pub struct Desk {
     pub confirming: Option<&'static str>,
     pub scroll_answer: bool,
     pub probe_busy: bool,
+    pub sample_run: bool,
     pub glass: Option<bool>,
     pub check_at: u64,
     pub begin: u64,
@@ -197,6 +206,8 @@ impl Desk {
             previews: Default::default(),
             latencies: VecDeque::new(),
             preview_mic: String::new(),
+            preview_output: String::new(),
+            outputs: vec![],
             focus: false,
             hidden: false,
             prompt: String::new(),
@@ -230,6 +241,7 @@ impl Desk {
             confirming: None,
             scroll_answer: true,
             probe_busy: false,
+            sample_run: false,
             quitting: false,
             glass: None,
             check_at: now() + 2000,
@@ -317,7 +329,8 @@ impl Desk {
         }
     }
     pub fn note(&mut self, msg: impl Into<String>) {
-        self.notice = msg.into();
+        let raw = msg.into();
+        self.notice = crate::device_preview::status_text(&raw, self.view().ui_en).to_owned();
         self.expires = now() + 4600;
     }
     pub fn mark(&mut self) {
@@ -374,6 +387,8 @@ impl Desk {
         self.settings_message.clear();
         if p == Page::Audio && !self.demo {
             self.preview_mic = self.draft.mic.clone();
+            self.preview_output = self.draft.output.clone();
+            self.outputs = asr::outputs();
             self.devices = asr::devices()
         }
     }
@@ -439,6 +454,7 @@ impl Desk {
             if old.same_route(&cfg, i == 1) {
                 continue;
             }
+            self.inputs[i].error.clear();
             self.inputs[i].switch_mic = false;
             if self.inputs[i].active() {
                 // Preserve an explicit device change on an already-live mic.
@@ -463,6 +479,40 @@ impl Desk {
         }
         self.close_page()
     }
+    pub fn main_active(&self) -> bool {
+        match self.cfg.input_mode.as_str() {
+            "both" => self.inputs.iter().any(|a| a.active() || a.switch_mic),
+            "mic" => self.inputs[1].active() || self.inputs[1].switch_mic,
+            _ => self.inputs[0].active(),
+        }
+    }
+    pub fn toggle_transcription(&mut self) {
+        if self.cfg.input_mode == "mic" {
+            self.capture(1);
+            return;
+        }
+        if self.cfg.input_mode != "both" {
+            self.capture(0);
+            return;
+        }
+        if self.main_active() {
+            for i in 0..2 {
+                if self.inputs[i].active() || self.inputs[i].switch_mic {
+                    self.capture(i);
+                }
+            }
+            return;
+        }
+        if self.inputs.iter().any(|a| a.stopping) {
+            self.note(self.t("正在结束上一段音频", "Finishing input"));
+            return;
+        }
+        self.capture(0);
+        // A preflight error on the main input must not start the microphone.
+        if self.inputs[0].active() {
+            self.capture(1);
+        }
+    }
     pub fn capture(&mut self, i: usize) {
         if std::mem::take(&mut self.inputs[i].switch_mic) {
             return;
@@ -481,8 +531,13 @@ impl Desk {
             return;
         }
         if !self.inputs[i].active() {
+            if !self.demo && asr::validate_config(&self.cfg).is_err() {
+                self.page(Page::Model);
+                return;
+            }
             self.previews = Default::default();
         }
+        let first = !self.inputs.iter().any(Input::active);
         let inp = &mut self.inputs[i];
         if inp.active() {
             inp.stopping = !self.demo;
@@ -505,7 +560,7 @@ impl Desk {
             return;
         }
         if inp.stopping {
-            self.note("正在结束上一段音频 · Finishing input");
+            self.note(self.t("正在结束上一段音频", "Finishing input"));
             return;
         }
         let (out, events) = channel();
@@ -515,6 +570,7 @@ impl Desk {
                 *inp = Input {
                     seq,
                     stream: Some(cap),
+                    local_tail: self.cfg.backend.starts_with("local"),
                     stamp: now(),
                     info: "…".into(),
                     ..Default::default()
@@ -530,11 +586,14 @@ impl Desk {
                     }
                     enqueue(&tx, json!({"kind":"audioStopped","seq":seq,"me":i==1}));
                 });
-                if i == 0 {
+                if first {
                     self.begin = now();
                 }
             }
-            Err(e) => self.note(e),
+            Err(e) => {
+                self.inputs[i].error = e.clone();
+                self.note(e)
+            }
         }
     }
     pub fn warm(&mut self) {
@@ -844,17 +903,20 @@ impl Desk {
             )
         });
     }
-    pub fn probe(&mut self, index: usize) {
+    pub fn probe(&mut self, index: usize, sample: bool) {
         if self.probe_busy || self.demo {
             return;
         }
         self.probe_busy = true;
+        self.sample_run = sample;
         self.settings_message = "正在测试… · Testing".into();
         self.probe_seq += 1;
         self.checked = Some((index, self.draft.clone()));
         let (tx, cfg, seq) = (self.tx.clone(), self.draft.normalized(), self.probe_seq);
         thread::spawn(move || {
-            let result = if index == 0 {
+            let result = if sample {
+                asr::transcribe_sample(&cfg)
+            } else if index == 0 {
                 asr::probe(&cfg)
             } else {
                 ai::probe(&cfg, index == 2)
@@ -959,6 +1021,10 @@ impl Desk {
     }
     pub fn poll(&mut self) {
         let t = now();
+        if self.page == Some(Page::Audio) && self.draft.output != self.preview_output {
+            self.preview_output = self.draft.output.clone();
+            self.previews = Default::default();
+        }
         if self.page == Some(Page::Audio) && self.draft.mic != self.preview_mic {
             self.preview_mic = self.draft.mic.clone();
             self.previews[1] = Default::default();
@@ -998,7 +1064,14 @@ impl Desk {
             }
         }
         for input in &mut self.inputs {
-            let max_wait = if self.quitting { 60_000 } else { 6500 };
+            let max_wait = if self.quitting {
+                60_000
+            } else if input.local_tail {
+                // Allow a cold model (up to 75 s) plus a final decode (up to 60 s).
+                140_000
+            } else {
+                6500
+            };
             if input.stopping && t > input.stamp + max_wait {
                 input.switch_mic = false;
                 input.stopping = false
@@ -1213,6 +1286,7 @@ impl Desk {
             }
             "audio" => {
                 a.frames = n(&v, "frames");
+                a.signal = s(&v, "state");
                 a.level = v["level"].as_f64().unwrap_or(0.) as f32
             }
             "capturing" if a.stream.is_some() => {
@@ -1223,6 +1297,10 @@ impl Desk {
                 }
             }
             "audioStatus" => a.info = s(&v, "message"),
+            "asrConnecting" | "asrConnected" | "asrWaiting" => {
+                a.connecting = kind == "asrConnecting";
+                a.connected = kind == "asrConnected";
+            }
             "audioError" | "audioStopped" => {
                 let switch = std::mem::take(&mut a.switch_mic)
                     && me
@@ -1234,13 +1312,18 @@ impl Desk {
                 a.started = false;
                 a.processing = None;
                 a.stopping = false;
+                a.local_tail = false;
                 a.level = 0.;
+                a.signal.clear();
+                a.connecting = false;
+                a.connected = false;
                 a.info.clear();
                 a.partial.clear();
                 if !me {
                     self.warm_at = 0;
                 }
                 if kind == "audioError" {
+                    a.error = s(&v, "message");
                     self.note(s(&v, "message"))
                 } else if switch {
                     self.capture(1);
@@ -1255,6 +1338,7 @@ impl Desk {
                 if text.trim().is_empty() {
                     return;
                 }
+                a.segments += 1;
                 let target = if !a.origin.is_empty() {
                     a.origin.clone()
                 } else {
@@ -1637,6 +1721,70 @@ mod tests {
             d.event(json!({"kind":"audioStopped","me":true,"seq":0}));
             assert_eq!(d.inputs[1].active(), action == 4);
         }
+    }
+    #[test]
+    fn main_control_respects_saved_source_and_independent_mic() {
+        for (mode, expected) in [
+            ("", [true, false]),
+            ("mic", [false, true]),
+            ("both", [true, true]),
+        ] {
+            let mut d = fixture();
+            d.inputs = Default::default();
+            d.cfg.input_mode = mode.into();
+            d.toggle_transcription();
+            assert!(d.main_active());
+            assert_eq!(d.inputs.each_ref().map(Input::active), expected);
+            d.toggle_transcription();
+            assert!(!d.inputs.iter().any(Input::active));
+            if mode != "mic" {
+                d.toggle_transcription();
+                d.capture(1);
+                d.toggle_transcription();
+                assert!(!d.inputs[0].active());
+                assert_eq!(d.inputs[1].active(), mode.is_empty());
+            }
+        }
+    }
+    #[test]
+    fn invalid_cloud_route_never_opens_either_input() {
+        for backend in ["cloud", "cloud-realtime"] {
+            let mut d = fixture();
+            d.inputs = Default::default();
+            d.cfg.input_mode = "both".into();
+            d.cfg.backend = backend.into();
+            d.demo = false;
+            d.toggle_transcription();
+            d.demo = true;
+            assert!(d.page == Some(Page::Model));
+            assert!(!d.inputs.iter().any(Input::active));
+        }
+    }
+    #[test]
+    fn live_phase_is_localized_and_rejects_stale_results() {
+        let mut d = fixture();
+        d.inputs = Default::default();
+        let a = &mut d.inputs[0];
+        a.started = true;
+        a.seq = 2;
+        d.event(json!({"kind":"audioStatus","seq":2,"message":"正在加载 · Loading local model"}));
+        assert_eq!(d.inputs[0].phase(true), "Loading");
+        d.event(json!({"kind":"audioStatus","seq":2,"message":"Ready"}));
+        d.event(json!({"kind":"audio","seq":2,"state":"silent"}));
+        assert_eq!(d.inputs[0].phase(false), "未检测到声音");
+        d.event(json!({"kind":"audio","seq":2,"state":"ok"}));
+        d.event(json!({"kind":"asrConnecting","seq":2}));
+        assert_eq!(d.inputs[0].phase(true), "Connecting");
+        d.event(json!({"kind":"asrConnected","seq":2}));
+        d.event(json!({"kind":"audioStopped","seq":1}));
+        assert_eq!(d.inputs[0].phase(true), "Transcribing");
+        d.event(json!({"kind":"audioError","seq":2,"message":"服务异常 · Server error"}));
+        d.event(json!({"kind":"audioStopped","seq":2}));
+        assert_eq!(d.inputs[0].phase(true), "Input error");
+        assert_eq!(
+            crate::device_preview::status_text(&d.inputs[0].error, true),
+            "Server error"
+        );
     }
     #[test]
     fn pending_asr_change_can_stop_but_cannot_start_saved_cloud() {

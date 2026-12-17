@@ -7,12 +7,12 @@ use serde_json::{json, Value};
 use std::{
     env,
     io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::Ordering,
@@ -59,17 +59,64 @@ impl Model {
         if let Some(python) = env::var_os(variable).filter(|p| !p.is_empty()) {
             return Ok(python.into());
         }
-        [
+        let system = PathBuf::from("C:/ProgramData/miniconda3");
+        let mut candidates = vec![
             resources().join(venv).join("Scripts/python.exe"),
-            PathBuf::from("C:/ProgramData/miniconda3/envs")
-                .join(conda)
-                .join("python.exe"),
-            PathBuf::from("C:/ProgramData/miniconda3/python.exe"),
-        ]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| "请指定 Python 解释器 · Select python.exe".into())
+            system.join("envs").join(conda).join("python.exe"),
+        ];
+        // Shortcuts launched from Explorer often have no active conda env.
+        for base in ["USERPROFILE", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(env::var_os)
+        {
+            for install in ["miniconda3", "anaconda3", ".conda"] {
+                candidates.push(
+                    PathBuf::from(&base)
+                        .join(install)
+                        .join("envs")
+                        .join(conda)
+                        .join("python.exe"),
+                );
+            }
+        }
+        candidates.push(system.join("python.exe"));
+        candidates
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| "请指定 Python 解释器 · Select python.exe".into())
     }
+}
+
+fn python_command(python: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    // Resolve native dependencies against the selected interpreter, even if
+    // the GUI inherited a different conda environment. Only the child changes.
+    if let Some(env_dir) = python.parent().filter(|p| p.is_absolute()) {
+        let dlls = env_dir.join("Library/bin");
+        if dlls.is_dir() && env_dir.join("conda-meta").is_dir() {
+            let path = env::var_os("PATH").unwrap_or_default();
+            let dirs = [env_dir.to_owned(), dlls, env_dir.join("Scripts")];
+            if let Ok(path) = env::join_paths(dirs.into_iter().chain(env::split_paths(&path))) {
+                cmd.env("PATH", path);
+            }
+        }
+    }
+    cmd.env("MC_ASR_PREFER_CACHE", "1");
+    if env::var("MC_ASR_OFFLINE").as_deref() == Ok("1") || cfg!(test) {
+        cmd.env("MC_ASR_OFFLINE", "1")
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TRANSFORMERS_OFFLINE", "1")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1");
+    }
+    cmd
+}
+
+fn ready_port(url: &str) -> Result<u16, String> {
+    url.trim()
+        .strip_prefix("ws://127.0.0.1:")
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|p| *p != 0)
+        .ok_or_else(|| FAILED.into())
 }
 
 fn job(child: &Child) -> Result<OwnedHandle, String> {
@@ -112,7 +159,7 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn spawn(mut command: Command, model: Model, stop: &Stop) -> Result<Self, String> {
+    fn spawn(mut command: Command, model: Model, stop: &Stop) -> Result<(Self, u16), String> {
         let whisper = model == Model::Whisper;
         let mut child = command
             .creation_flags(CREATE_NO_WINDOW)
@@ -141,9 +188,12 @@ impl Process {
         };
         let (tx, output) = mpsc::channel();
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for bytes in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+                let Ok(line) = std::str::from_utf8(&bytes) else {
+                    continue;
+                };
                 if let Some(payload) = line.strip_prefix(marker) {
-                    if tx.send(payload.to_string()).is_err() {
+                    if tx.send(payload.trim_end().to_string()).is_err() {
                         break;
                     }
                 }
@@ -173,11 +223,14 @@ impl Process {
         while Instant::now() < deadline && !stop.load(Ordering::Acquire) {
             match proc.output.recv_timeout(Duration::from_millis(100)) {
                 Ok(line) => {
-                    if whisper {
+                    let port = if whisper {
                         let value: Value = serde_json::from_str(&line).map_err(|_| FAILED)?;
                         proc.device = value["ready"].as_str().ok_or(FAILED)?.to_owned();
-                    }
-                    return Ok(proc);
+                        0
+                    } else {
+                        ready_port(&line)?
+                    };
+                    return Ok((proc, port));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(_) => return Err(format!("{FAILED} ({model:?})")),
@@ -223,6 +276,16 @@ pub(super) struct Host {
 }
 static HOSTS: Mutex<Vec<Weak<Host>>> = Mutex::new(Vec::new());
 impl Host {
+    fn usable(&self) -> bool {
+        let Some(proc) = &self.process else {
+            return true;
+        };
+        match proc.try_lock() {
+            Ok(mut proc) => proc.healthy && matches!(proc.child.try_wait(), Ok(None)),
+            Err(TryLockError::WouldBlock) => true,
+            Err(TryLockError::Poisoned(_)) => false,
+        }
+    }
     pub fn acquire(model: Model, python: &str, stop: &Stop) -> Result<Arc<Self>, String> {
         // Serialize model startup, but let a waiting second channel cancel.
         let mut hosts = loop {
@@ -239,7 +302,7 @@ impl Host {
         if let Some(host) = hosts
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|h| h.model == model && h.interpreter == python)
+            .find(|h| h.model == model && h.interpreter == python && h.usable())
         {
             return Ok(host);
         }
@@ -261,28 +324,31 @@ impl Host {
             host.port = EXTERNAL_PORT;
         } else {
             let root = resources();
-            let mut cmd = Command::new(model.python(python)?);
+            let mut cmd = python_command(&model.python(python)?);
             cmd.current_dir(&root).args(["-B", "-u", "-X", "utf8"]);
             #[cfg(test)]
             cmd.args(["-c", include_str!("offline_test.py")]);
             if model == Model::Whisper {
                 cmd.args(["-c", SCRIPT]).arg(home().join("models/whisper"));
             } else {
-                let port = TcpListener::bind(("127.0.0.1", 0))
-                    .and_then(|s| s.local_addr())
-                    .map_err(|_| FAILED)?
-                    .port();
-                host.port = port;
                 let tools = root.join("tools");
+                let script = tools.join(if model == Model::Moss {
+                    "moss_asr_server.py"
+                } else {
+                    "funasr_stream_server.py"
+                });
+                if !script.is_file() {
+                    return Err("本地识别组件缺失，请保留安装包中的 tools 目录 · Local ASR script missing. Keep the packaged tools folder.".into());
+                }
+                cmd.arg(script);
                 if model == Model::Moss {
-                    cmd.arg(tools.join("moss_asr_server.py"))
-                        .arg("--device")
+                    cmd.arg("--device")
                         .arg(env::var("MC_MOSS_DEVICE").unwrap_or_else(|_| "auto".into()));
                     if env::var_os("HF_HUB_DISABLE_XET").is_none() {
                         cmd.env("HF_HUB_DISABLE_XET", "1");
                     }
                 } else {
-                    cmd.arg(tools.join("funasr_stream_server.py")).args([
+                    cmd.args([
                         "--model",
                         if model == Model::Nano {
                             "nano"
@@ -293,10 +359,14 @@ impl Host {
                         "auto",
                     ]);
                 }
-                cmd.args(["--host", "127.0.0.1", "--port"])
-                    .arg(port.to_string());
+                // Let the OS allocate a port at bind time, after the model is
+                // warm. Reserving and releasing a port before load races any
+                // process starting while the model downloads.
+                cmd.args(["--host", "127.0.0.1", "--port", "0"]);
             }
-            host.process = Some(Mutex::new(Process::spawn(cmd, model, stop)?));
+            let (process, port) = Process::spawn(cmd, model, stop)?;
+            host.port = port;
+            host.process = Some(Mutex::new(process));
         }
         let host = Arc::new(host);
         hosts.push(Arc::downgrade(&host));
@@ -327,5 +397,25 @@ impl Host {
         };
         let fixed = history.fixed(lang, partial, pcm.len());
         guard.transcribe(pcm, fixed, history).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_ready_message_requires_assigned_loopback_port() {
+        assert_eq!(ready_port("ws://127.0.0.1:49152\r"), Ok(49152));
+        for invalid in [
+            "ws://127.0.0.1:0",
+            "ws://127.0.0.1:65536",
+            "ws://127.0.0.1:9/path",
+            "ws://127.0.0.1:9@other:80",
+            "ws://0.0.0.0:49152",
+            "ws://127.0.0.2:49152",
+        ] {
+            assert!(ready_port(invalid).is_err());
+        }
     }
 }

@@ -28,12 +28,13 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from funasr_device import run_with_device_fallback
+from funasr_device import model_source, run_with_device_fallback
 
 logging.basicConfig(level=logging.INFO, format="[funasr-local] %(message)s", stream=sys.stderr)
 log = logging.getLogger(__name__)
@@ -51,6 +52,30 @@ SILENCE_RMS = 0.004
 PARTIAL_INTERVAL_MS = 1200
 
 NANO_MODEL_ID = "FunAudioLLM/Fun-ASR-Nano-2512"
+PARAFORMER_MODEL_ID = "iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online"
+
+
+def _source(nano: bool) -> str:
+    alias = NANO_MODEL_ID if nano else "paraformer-zh-streaming"
+    # Explicitly enabled by the native launcher. Standalone and Electron
+    # launches continue to use their configured FunASR model resolution.
+    offline = os.environ.get("MC_ASR_OFFLINE") == "1"
+    if not offline and os.environ.get("MC_ASR_PREFER_CACHE") != "1":
+        return alias
+    from modelscope.hub.snapshot_download import snapshot_download
+
+    required = ("configuration.json", "config.yaml", "model.pt")
+    if nano:
+        required += ("multilingual.tiktoken", "Qwen3-0.6B/config.json", "Qwen3-0.6B/tokenizer.json")
+    else:
+        required += ("tokens.json", "am.mvn", "seg_dict")
+    return model_source(
+        NANO_MODEL_ID if nano else PARAFORMER_MODEL_ID,
+        alias,
+        required,
+        offline=offline,
+        snapshot=snapshot_download,
+    )
 
 # one worker: serialize inference across sessions (them/me)
 _executor = ThreadPoolExecutor(max_workers=1)
@@ -71,7 +96,7 @@ def _load_models(model_arg: str, device: str, torch):
 
     if model_arg in ("nano", "both"):
         log.info("loading %s (first run downloads ~1.7GB from ModelScope)...", NANO_MODEL_ID)
-        m = AutoModel(model=NANO_MODEL_ID, disable_update=True, disable_pbar=True,
+        m = AutoModel(model=_source(True), disable_update=True, disable_pbar=True,
                       device=device)
         # NOTE: nano's generate_chatml only accepts a file path (str) or a
         # torch.Tensor — a numpy array silently becomes None and crashes.
@@ -79,7 +104,7 @@ def _load_models(model_arg: str, device: str, torch):
         _models["oneshot"] = m
     if model_arg in ("paraformer", "both"):
         log.info("loading paraformer-zh-streaming (first run downloads ~880MB from ModelScope)...")
-        m = AutoModel(model="paraformer-zh-streaming", disable_update=True,
+        m = AutoModel(model=_source(False), disable_update=True,
                       disable_pbar=True, device=device)
         m.generate(
             input=np.zeros(CHUNK_SAMPLES, dtype=np.float32),
@@ -233,7 +258,7 @@ class Session:
             self.text += inc
             await self.send_sentence(self.text, end=False)
         if self.text and self.silence_ms >= SILENCE_FLUSH_MS:
-            await self.flush_sentence()
+            await self.flush_sentence(finishing=False)
 
     # ---- pseudo streaming (nano): re-transcribe the open sentence ----
 
@@ -296,17 +321,28 @@ class Session:
 
     # ---- finish-task ----
 
-    async def flush_sentence(self):
+    async def flush_sentence(self, *, finishing=True):
+        # A manual stop can arrive before even one 600 ms block. Only the
+        # end of the entire task owns the remainder of a WebSocket packet.
+        # An automatic sentence boundary must leave the next utterance in buf.
+        tail = np.zeros(0, dtype=np.float32)
+        if finishing:
+            tail, self.buf = self.buf, tail
+        if len(tail):
+            self._track_voice(tail)
         if self.mode == "oneshot":
+            if len(tail) and self.sent_begin_ms >= 0:
+                prior = self.sent_buf if len(self.sent_buf) else self.pre_block
+                self.sent_buf = np.concatenate([prior, tail])
             if len(self.sent_buf) > 0 and self.sent_begin_ms >= 0:
                 await self._finalize_oneshot()
             return
         # stream mode: flush decoder lookahead; suppress silence hallucinations
         had_voice = self.sent_begin_ms >= 0
         loop = asyncio.get_running_loop()
-        tail = self.buf if len(self.buf) > 0 else np.zeros(960, dtype=np.float32)
-        self.buf = np.zeros(0, dtype=np.float32)
-        self.samples_seen += len(tail)
+        if not len(tail):
+            # Decoder padding is not part of the capture clock.
+            tail = np.zeros(960, dtype=np.float32)
         inc = await loop.run_in_executor(_executor, _infer_stream, tail, self.cache, True)
         if inc and had_voice:
             self.text += inc
@@ -359,9 +395,10 @@ async def main():
 
     import websockets
 
-    async with websockets.serve(handle, args.host, args.port, max_size=None):
-        log.info("listening on ws://%s:%d", args.host, args.port)
-        print(f"FUNASR_READY ws://{args.host}:{args.port}", flush=True)
+    async with websockets.serve(handle, args.host, args.port, max_size=None) as server:
+        port = server.sockets[0].getsockname()[1]
+        log.info("listening on ws://%s:%d", args.host, port)
+        print(f"FUNASR_READY ws://{args.host}:{port}", flush=True)
         await asyncio.Future()
 
 

@@ -73,6 +73,11 @@ pub struct Config {
     pub local_model: String,
     pub language: String,
     pub mic: String,
+    /// Playback endpoint for system transcription and the microphone's local
+    /// echo reference. Empty means Windows' default output at stream open.
+    pub output: String,
+    #[serde(default)]
+    pub input_mode: String,
     pub python: String,
     pub root: String,
     pub library_enabled: bool,
@@ -117,6 +122,8 @@ impl Default for Config {
             local_model: "fun-asr-nano".into(),
             language: "auto".into(),
             mic: String::new(),
+            output: String::new(),
+            input_mode: String::new(),
             python: String::new(),
             root: String::new(),
             library_enabled: false,
@@ -214,6 +221,17 @@ pub struct Session {
     pub selected_only: bool,
 }
 impl Session {
+    pub fn display_name(&self, en: bool) -> &str {
+        if !self.titled && matches!(self.name.as_str(), "新会议" | "New meeting") {
+            if en {
+                "New meeting"
+            } else {
+                "新会议"
+            }
+        } else {
+            &self.name
+        }
+    }
     pub fn append_turn(&mut self, turn: Turn) {
         self.turns.push(turn);
         let excess = self.turns.len().saturating_sub(200);
@@ -505,8 +523,10 @@ impl Config {
         cfg
     }
     pub fn same_route(&self, other: &Self, mic: bool) -> bool {
-        (!mic || self.mic == other.mic)
-            && self.backend == other.backend
+        (!mic || self.mic == other.mic) && self.output == other.output && self.same_asr_route(other)
+    }
+    pub fn same_asr_route(&self, other: &Self) -> bool {
+        self.backend == other.backend
             && self.language == other.language
             && match self.backend.as_str() {
                 "cloud" => self.segment == other.segment,
@@ -582,6 +602,30 @@ pub fn sanitize_key(mut value: &str) -> &str {
 mod tests {
     use super::*;
     #[test]
+    fn old_profiles_use_default_playback_and_keep_typed_routes_independent() {
+        let old: Config = serde_json::from_value(json!({"mic":"USB mic"})).unwrap();
+        assert!(old.output.is_empty() && old.input_mode.is_empty());
+        let mut new = old.clone();
+        new.input_mode = "both".into();
+        assert!(old.same_route(&new, true) && old.same_route(&new, false));
+        new.mic = "Headset".into();
+        assert!(!old.same_route(&new, true));
+        assert!(old.same_route(&new, false));
+        new.mic = old.mic.clone();
+        new.output = "HDMI".into();
+        // Choosing a different render endpoint affects both the loopback and
+        // the private mic reference, but does not switch the provider.
+        assert!(!old.same_route(&new, false) && !old.same_route(&new, true));
+        assert!(old.same_asr_route(&new));
+        let saved = serde_json::to_value(new.normalized()).unwrap();
+        assert_eq!(saved["output"], "HDMI");
+        assert_eq!(saved["mic"], "USB mic");
+        assert_eq!(saved["inputMode"], "both");
+        new.backend = "cloud".into();
+        assert!(!old.same_asr_route(&new));
+    }
+
+    #[test]
     fn pasted_key_hygiene_matches_the_legacy_slots() {
         assert_eq!(sanitize_key(" \n “  bEaReR\t'example' ” \r\n"), "example");
         assert_eq!(sanitize_key(r#""a"+"b""#), r#""a"+"b""#);
@@ -596,6 +640,18 @@ mod tests {
         for ep in [&c.text, &c.vision, &c.segment, &c.realtime] {
             assert_eq!(ep.key, "example");
         }
+    }
+    #[test]
+    fn default_title_follows_ui_after_first_transcript_but_manual_titles_are_kept() {
+        let mut s = Session::new("新会议");
+        s.push(Segment {
+            text: "Test".into(),
+            ..Default::default()
+        });
+        assert_eq!(s.display_name(true), "New meeting");
+        s.titled = true;
+        assert_eq!(s.display_name(true), "新会议");
+        assert_eq!(Session::new("New meeting").display_name(false), "新会议");
     }
     #[test]
     fn imported_sessions_preserve_order_details_and_selection_without_auto_sharing() {

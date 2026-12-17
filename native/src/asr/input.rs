@@ -69,33 +69,80 @@ fn identify<T: Eq + Clone>(
         .collect()
 }
 
-fn endpoints() -> Result<Vec<(String, WasapiDevice)>, String> {
-    static KNOWN: Mutex<Vec<Binding<WasapiDevice>>> = Mutex::new(Vec::new());
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source<'a> {
+    Microphone(&'a str),
+    Playback(&'a str),
+}
+
+impl<'a> Source<'a> {
+    fn primary(me: bool, mic: &'a str, output: &'a str) -> Self {
+        if me {
+            Self::Microphone(mic)
+        } else {
+            Self::Playback(output)
+        }
+    }
+
+    fn device(self) -> Result<cpal::Device, String> {
+        let host = cpal::default_host();
+        match self {
+            Self::Microphone("") => host.default_input_device().ok_or_else(|| MISSING.into()),
+            Self::Playback("") => host.default_output_device().ok_or_else(|| MISSING.into()),
+            Self::Microphone(name) => selected(endpoints(true)?, name).map(Into::into),
+            Self::Playback(name) => selected(endpoints(false)?, name).map(Into::into),
+        }
+    }
+}
+
+fn endpoints(mic: bool) -> Result<Vec<(String, WasapiDevice)>, String> {
+    // A Bluetooth headset can expose a mic and speakers with the same name.
+    // Do not let one direction make the other's persisted choice ambiguous.
+    static INPUTS: Mutex<Vec<Binding<WasapiDevice>>> = Mutex::new(Vec::new());
+    static OUTPUTS: Mutex<Vec<Binding<WasapiDevice>>> = Mutex::new(Vec::new());
     let host = WasapiHost::new().map_err(|_| MISSING)?;
     let active = host
-        .input_devices()
+        .devices()
         .map_err(|_| MISSING)?
+        // WASAPI default_*_config checks eCapture/eRender before querying the
+        // mix format. This is also the format used by open() below.
+        .filter(|d| {
+            if mic {
+                d.default_input_config().is_ok()
+            } else {
+                d.default_output_config().is_ok()
+            }
+        })
         .filter_map(|d| Some((d.name().ok()?.trim().to_owned(), d)))
         .filter(|(name, _)| !name.is_empty())
         .collect();
-    let mut known = KNOWN.lock().map_err(|_| MISSING)?;
+    let registry = if mic { &INPUTS } else { &OUTPUTS };
+    let mut known = registry.lock().map_err(|_| MISSING)?;
     Ok(identify(&mut known, active))
 }
 
-fn selected<T>(available: Vec<(String, T)>, mic: &str) -> Result<T, String> {
-    let mut choices = available.into_iter().filter(|(name, _)| name == mic);
+fn selected<T>(available: Vec<(String, T)>, requested: &str) -> Result<T, String> {
+    let mut choices = available.into_iter().filter(|(name, _)| name == requested);
     match (choices.next(), choices.next()) {
         (Some((_, dev)), None) => Ok(dev),
         _ => Err(MISSING.into()),
     }
 }
 
-pub fn devices() -> Vec<String> {
-    endpoints()
+fn names(mic: bool) -> Vec<String> {
+    endpoints(mic)
         .unwrap_or_default()
         .into_iter()
         .map(|(name, _)| name)
         .collect()
+}
+
+pub fn devices() -> Vec<String> {
+    names(true)
+}
+
+pub fn outputs() -> Vec<String> {
+    names(false)
 }
 
 pub(super) fn failure_state(message: &str) -> &'static str {
@@ -111,6 +158,57 @@ pub(super) struct Packet {
     pub end: u64,
 }
 
+// Keep the usual stereo fold. Some surround interfaces expose six or eight
+// lanes but a call only populates the front pair or the centre. Counting
+// permanently empty lanes can push quiet speech below the ASR gate.
+struct Downmix {
+    seen: Vec<bool>,
+    count: usize,
+}
+impl Downmix {
+    fn new(channels: usize) -> Self {
+        Self {
+            seen: vec![channels <= 2; channels],
+            count: if channels <= 2 { channels } else { 0 },
+        }
+    }
+
+    fn push<T: SizedSample>(&mut self, data: &[T], mono: &mut Mono, out: &mut Vec<f32>)
+    where
+        f32: FromSample<T>,
+    {
+        let channels = self.seen.len();
+        let sample = |v: &T| {
+            let x = v.to_sample::<f32>();
+            if x.is_finite() {
+                x.clamp(-1., 1.)
+            } else {
+                0.
+            }
+        };
+        // Inspect the whole packet first. Once a channel contributes it
+        // remains part of the mix until the stream closes, even in silence.
+        if self.count < channels {
+            for (i, seen) in self.seen.iter_mut().enumerate() {
+                if !*seen
+                    && data
+                        .iter()
+                        .skip(i)
+                        .step_by(channels)
+                        .any(|v| sample(v) != 0.)
+                {
+                    *seen = true;
+                    self.count += 1;
+                }
+            }
+        }
+        let divisor = self.count.max(1) as f32;
+        for frame in data.chunks_exact(channels) {
+            mono.push(frame.iter().map(sample).sum::<f32>() / divisor, out);
+        }
+    }
+}
+
 fn stream<T: SizedSample>(
     dev: &cpal::Device,
     fmt: &cpal::StreamConfig,
@@ -124,6 +222,7 @@ where
     let channels = fmt.channels as usize;
     let rate = fmt.sample_rate.0 as usize;
     let mut mono = Mono::new(fmt.sample_rate.0);
+    let mut downmix = Downmix::new(channels);
     let error = fail.clone();
     dev.build_input_stream(
         fmt,
@@ -134,10 +233,7 @@ where
             let end = now();
             let output_len = (data.len() / channels * HZ as usize).div_ceil(rate);
             let mut samples = Vec::with_capacity(output_len);
-            for src in data.chunks_exact(channels) {
-                let value = src.iter().map(|v| v.to_sample::<f32>()).sum::<f32>() / channels as f32;
-                mono.push(if value.is_finite() { value } else { 0. }, &mut samples);
-            }
+            downmix.push(data, &mut mono, &mut samples);
             if !samples.is_empty()
                 && matches!(
                     tx.try_send(Packet { samples, end }),
@@ -158,27 +254,17 @@ where
 }
 
 fn open(
-    me: bool,
-    mic: &str,
+    source: Source<'_>,
     tx: SyncSender<Packet>,
     fail: SyncSender<&'static str>,
     stop: Stop,
 ) -> Result<cpal::Stream, String> {
-    let host = cpal::default_host();
     // CPAL's Windows backend sets AUDCLNT_STREAMFLAGS_LOOPBACK when an
     // input stream is built from a render device. Never substitute a mic.
-    let device = if !me {
-        host.default_output_device()
-    } else if mic.is_empty() {
-        host.default_input_device()
-    } else {
-        Some(selected(endpoints()?, mic)?.into())
-    }
-    .ok_or(MISSING)?;
-    let config = if me {
-        device.default_input_config()
-    } else {
-        device.default_output_config()
+    let device = source.device()?;
+    let config = match source {
+        Source::Microphone(_) => device.default_input_config(),
+        Source::Playback(_) => device.default_output_config(),
     }
     .map_err(|_| "无法读取音频格式 · Cannot read device format")?;
     let fmt = config.config();
@@ -205,10 +291,10 @@ struct Reference<S> {
 }
 
 impl Reference<cpal::Stream> {
-    fn start(stop: Stop) -> Result<Self, String> {
+    fn start(output: &str, stop: Stop) -> Result<Self, String> {
         let (tx, packets) = mpsc::sync_channel(REFERENCE_PACKETS);
         let (fail, errors) = mpsc::sync_channel(2);
-        let stream = open(false, "", tx, fail, stop.clone())?;
+        let stream = open(Source::Playback(output), tx, fail, stop.clone())?;
         if stop.load(Ordering::Acquire) {
             return Err(LOST.into());
         }
@@ -320,17 +406,18 @@ impl<S> Microphone<S> {
 
 pub(super) fn capture(
     mic: &str,
+    output: &str,
     events: &Events,
     stop: Stop,
     out: SyncSender<Packet>,
     ready: mpsc::Sender<()>,
-) -> Result<(), String> {
-    monitor(mic, events, stop, Some((out, ready)))
+) -> Result<bool, String> {
+    monitor(mic, output, events, stop, Some((out, ready)))
 }
 
-pub(super) fn preview(mic: &str, events: &Events, stop: Stop) -> Result<(), String> {
+pub(super) fn preview(mic: &str, output: &str, events: &Events, stop: Stop) -> Result<(), String> {
     // No provider, transcription queue, file, or inference process in preview mode.
-    monitor(mic, events, stop, None)
+    monitor(mic, output, events, stop, None).map(|_| ())
 }
 
 struct Meter {
@@ -375,26 +462,32 @@ impl Meter {
 
 fn monitor(
     mic: &str,
+    output: &str,
     events: &Events,
     stop: Stop,
     recognition: Option<(SyncSender<Packet>, mpsc::Sender<()>)>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(false);
     }
     let (tx, rx) = mpsc::sync_channel(128);
     let (fail, errors) = mpsc::sync_channel(2);
-    let stream = open(events.me, mic, tx, fail, stop.clone())?;
+    let stream = open(
+        Source::primary(events.me, mic, output),
+        tx,
+        fail,
+        stop.clone(),
+    )?;
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(false);
     }
     let reference = if events.me {
-        Reference::start(stop.clone()).ok()
+        Reference::start(output, stop.clone()).ok()
     } else {
         None
     };
     if stop.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(false);
     }
     stream.play().map_err(|_| LOST)?;
     pump(events, stop, recognition, (stream, reference), rx, errors)
@@ -407,15 +500,15 @@ fn pump<S>(
     streams: (S, Option<Reference<S>>),
     rx: mpsc::Receiver<Packet>,
     errors: mpsc::Receiver<&'static str>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !events.emit(json!({"kind":"capturing","state":"running"})) {
-        return Ok(());
+        return Ok(false);
     }
     let (stream, reference) = streams;
     let mut mic = events.me.then(|| Microphone::new(reference, events));
     let out = if let Some((out, ready)) = recognition {
         if ready.send(()).is_err() {
-            return Ok(());
+            return Ok(false);
         }
         Some(out)
     } else {
@@ -498,18 +591,20 @@ fn pump<S>(
             if packet.samples.is_empty() {
                 continue;
             }
+            levels.push(&packet.samples, Instant::now());
             if out.try_send(packet).is_err() {
                 return Err(OVERFLOW.into());
             }
         }
         if let Some(mic) = &mut mic {
             let packet = mic.flush()?;
+            levels.push(&packet.samples, Instant::now());
             if !packet.samples.is_empty() && out.try_send(packet).is_err() {
                 return Err(OVERFLOW.into());
             }
         }
     }
-    result
+    result.map(|_| levels.signal.is_some())
 }
 
 #[cfg(test)]
@@ -610,6 +705,60 @@ mod tests {
             tx,
             fail,
         )
+    }
+
+    #[test]
+    #[ignore = "Requires cached Paraformer and Python. No physical input or network."]
+    fn cached_near_end_speech_survives_processing_and_cold_pause() {
+        use super::super::{run, trial, Backend};
+        let cfg = crate::data::Config {
+            backend: "local-realtime".into(),
+            local_model: "paraformer-zh-streaming".into(),
+            ..Default::default()
+        };
+        let (send, replies) = mpsc::channel();
+        let events = Events { me: true, send };
+        let stop = Arc::new(AtomicBool::new(false));
+        run(
+            Backend::select(&cfg).unwrap(),
+            "zh",
+            &events,
+            &stop,
+            |out, ready| {
+                let (mic, packets) = mpsc::sync_channel(200);
+                let (_keep, errors) = mpsc::channel();
+                let (reference, _render, _fail) = mock_reference(());
+                for (i, samples) in trial::sample("zh").chunks(160).enumerate() {
+                    mic.try_send(Packet {
+                        samples: samples.to_vec(),
+                        end: now() - 1380 + (i as u64 + 1) * 10,
+                    })
+                    .unwrap();
+                }
+                // Pause before the decoder is ready. Exercise the normal device
+                // drain with only the near-end fixture and a silent far end.
+                stop.store(true, Ordering::Release);
+                pump(
+                    &events,
+                    stop.clone(),
+                    Some((out, ready)),
+                    ((), Some(reference)),
+                    packets,
+                    errors,
+                )
+            },
+        )
+        .unwrap();
+        let results: Vec<_> = replies.try_iter().collect();
+        assert!(results
+            .iter()
+            .any(|e| e["kind"] == "micProcessing" && e["aec"] == true));
+        assert!(
+            results.iter().any(|e| e["kind"] == "segment"
+                && e["me"] == true
+                && e["text"].as_str().is_some_and(|s| s.contains("测试"))),
+            "{results:?}"
+        );
     }
 
     #[test]
@@ -768,6 +917,100 @@ mod tests {
     }
 
     #[test]
+    fn sparse_surround_keeps_the_centre_voice_and_does_not_pump_between_packets() {
+        let mut mix = Downmix::new(8);
+        let mut mono = Mono::new(48_000);
+        let mut out = Vec::new();
+        let centre = [0_f32, 0., 0.02, 0., 0., 0., 0., 0.].repeat(480);
+        mix.push(&centre, &mut mono, &mut out);
+        assert_eq!(out.len(), 160);
+        assert!(out.iter().all(|v| (v - 0.02).abs() < 1e-6));
+        assert!(crate::asr::dsp::Vad::new().voice(&out));
+        // Add the front pair. Its first sample only occurs halfway through
+        // the packet. All samples must use the same three-channel divisor.
+        let mut front = centre.clone();
+        for frame in front.chunks_exact_mut(8).skip(240) {
+            frame[0] = 0.02;
+            frame[1] = 0.02;
+        }
+        out.clear();
+        mix.push(&front, &mut mono, &mut out);
+        assert!(out[..80].iter().all(|v| (v - 0.02 / 3.).abs() < 1e-6));
+        assert!(out[80..].iter().all(|v| (v - 0.02).abs() < 1e-6));
+        out.clear();
+        mix.push(&[0_f32; 8 * 480], &mut mono, &mut out);
+        mix.push(&centre, &mut mono, &mut out);
+        assert_eq!(out.len(), 320);
+        assert!(out[..160].iter().all(|v| *v == 0.));
+        assert!(out[160..].iter().all(|v| (v - 0.02 / 3.).abs() < 1e-6));
+    }
+
+    #[test]
+    fn wasapi_sample_types_preserve_level_and_reject_nonfinite_channels() {
+        let mut mix = Downmix::new(2);
+        let mut mono = Mono::new(HZ);
+        let mut out = Vec::new();
+        mix.push(&[1_i32 << 30, 1_i32 << 30], &mut mono, &mut out);
+        mix.push(&[16384_i16, 16384], &mut mono, &mut out);
+        mix.push(&[1_i64 << 62, 1_i64 << 62], &mut mono, &mut out);
+        mix.push(&[192_u8, 192], &mut mono, &mut out);
+        mix.push(
+            &[0.75_f32, 0.25, f32::NAN, 1., f32::INFINITY, 1.],
+            &mut mono,
+            &mut out,
+        );
+        assert_eq!(out, [0.5; 7]);
+        out.clear();
+        mix.push(&[1.5_f32, 1.5, -1.5, -1.5, 0.5, 0.], &mut mono, &mut out);
+        assert_eq!(out, [1., -1., 0.25]);
+    }
+
+    #[test]
+    fn stereo_render_at_48khz_reaches_voice_gate_without_changing_speech_level() {
+        let wav = include_bytes!("../../../resources/test-audio/asr-test-zh.wav");
+        let start = wav.windows(4).position(|v| v == b"data").unwrap() + 4;
+        let len = u32::from_le_bytes(wav[start..start + 4].try_into().unwrap()) as usize;
+        let voice = wav[start + 4..start + 4 + len]
+            .chunks_exact(2)
+            .map(|v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.)
+            .collect::<Vec<_>>();
+        let stereo = voice.iter().flat_map(|&x| [x; 6]).collect::<Vec<_>>();
+        let mut mix = Downmix::new(2);
+        let mut mono = Mono::new(48_000);
+        let mut out = Vec::new();
+        for packet in stereo.chunks(960) {
+            mix.push(packet, &mut mono, &mut out);
+        }
+        assert_eq!(voice.len(), out.len());
+        assert!(out.iter().zip(&voice).all(|(a, b)| (a - b).abs() < 1e-6));
+        let mut vad = crate::asr::dsp::Vad::new();
+        assert!(out.chunks(BLOCK).any(|chunk| vad.voice(chunk)));
+    }
+
+    #[test]
+    fn loopback_never_uses_the_mic_or_substitutes_an_unselected_device() {
+        for me in [true, false] {
+            let requested = Source::primary(me, "USB mic", "Headphones");
+            let default = Source::primary(me, "", "");
+            if me {
+                assert_eq!(requested, Source::Microphone("USB mic"));
+                assert_eq!(default, Source::Microphone(""));
+            } else {
+                assert_eq!(requested, Source::Playback("Headphones"));
+                assert_eq!(default, Source::Playback(""));
+            }
+        }
+        let mut known = Vec::new();
+        let outputs = identify(&mut known, vec![("HDMI".to_owned(), 1)]);
+        assert_eq!(selected(outputs, "Headphones"), Err(MISSING.into()));
+        let mut mic_known = Vec::new();
+        let mics = identify(&mut mic_known, vec![("Headset".to_owned(), 2)]);
+        let outputs = identify(&mut known, vec![("Headset".to_owned(), 3)]);
+        assert_eq!(selected(mics, "Headset"), Ok(2));
+        assert_eq!(selected(outputs, "Headset"), Ok(3));
+    }
+
+    #[test]
     fn duplicate_names_never_resolve_by_position_or_stale_selection() {
         let mut known = Vec::new();
         let mic = |id| ("USB mic".to_owned(), id);
@@ -828,7 +1071,7 @@ mod tests {
         assert_eq!(updates.recv_timeout(limit).unwrap()["kind"], "capturing");
         let report = updates.recv_timeout(limit).unwrap();
         drop(handle);
-        assert_eq!(worker.join().unwrap(), Ok(()));
+        assert_eq!(worker.join().unwrap(), Ok(true));
         assert_eq!(
             report,
             json!({"kind":"audio","me":false,"frames":1,"state":"ok","level":0.25})

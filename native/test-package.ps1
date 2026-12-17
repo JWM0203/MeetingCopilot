@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
-    [string]$Python = 'C:/ProgramData/miniconda3/python.exe'
+    [string]$Python = 'C:/ProgramData/miniconda3/python.exe',
+    [switch]$PositionPointer
 )
 $ErrorActionPreference = 'Stop'
 $package = (Resolve-Path -LiteralPath $PackageDirectory).Path
@@ -34,7 +35,9 @@ foreach ($run in 1,2) {
     if ($run -eq 1) { Set-Content -LiteralPath $sentinel -Value 'kept' -Encoding utf8 }
 }
 Write-Output 'Install, reinstall and payload digests passed.'
-& $Python (Join-Path $PSScriptRoot 'test-window.py') $bin
+$windowOptions = @()
+if ($PositionPointer) { $windowOptions += '--position-pointer' }
+& $Python (Join-Path $PSScriptRoot 'test-window.py') $bin @windowOptions
 if ($LASTEXITCODE) { throw 'App test failed.' }
 $uninstaller = Join-Path $installed 'Uninstall.exe'
 $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WindowStyle Hidden -PassThru

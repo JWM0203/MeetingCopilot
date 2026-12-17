@@ -13,10 +13,12 @@ mod service;
 #[cfg(test)]
 #[path = "asr/tests.rs"]
 mod tests;
+#[path = "asr/trial.rs"]
+mod trial;
 
 use crate::data::{now, Config, Endpoint};
 use dsp::{Speech, Vad, BLOCK};
-pub use input::devices;
+pub use input::{devices, outputs};
 use local::{Host, Model};
 use serde_json::{json, Value};
 use service::{Cloud, Realtime};
@@ -29,6 +31,7 @@ use std::{
     thread,
     time::Instant,
 };
+pub use trial::transcribe_sample;
 
 type Stop = Arc<AtomicBool>;
 pub struct Capture(Stop);
@@ -51,13 +54,8 @@ impl Events {
         self.emit(json!({"kind":"audioStatus","message":msg}));
     }
     fn text(&self, finalized: bool, text: &str, start: u64, end: u64, infer: u64) {
-        static JUNK: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(
-            r#"(?i)^[\s"'“”]*(?:谢谢(?:观看|大家|收看)|请(?:不吝)?点赞|订阅|转发|打赏|字幕由.*(?:提供|制作)|字幕提供|(?:明镜|点点)栏目|thank you(?: so much)? for watching|thanks for watching|please (?:like and )?subscribe|subtitles? by)"#
-        ).unwrap()
-        });
         let text = text.trim();
-        if !text.chars().any(char::is_alphanumeric) || JUNK.is_match(text) {
+        if !text.chars().any(char::is_alphanumeric) {
             if finalized {
                 self.emit(json!({"kind":"partial","text":"","start":start,"end":end}));
             }
@@ -65,6 +63,19 @@ impl Events {
         }
         self.emit(json!({"kind":if finalized{"segment"}else{"partial"},"text":text,"start":start,"end":end,"infer":infer}));
     }
+}
+
+// Whisper occasionally produces video credits over noise. Limit this
+// heuristic to complete phrases from that decoder. Prefix matches dropped
+// valid meeting speech such as "谢谢大家，我们开始吧" on every backend.
+fn whisper_boilerplate(text: &str) -> bool {
+    static CREDITS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?i)^[\s"'“”]*(?:谢谢(?:观看|收看)|请(?:不吝)?点赞|字幕由[^。！？.!?]{1,32}(?:提供|制作)|thank you(?: so much)? for watching|thanks for watching|please (?:like and )?subscribe)[\s"'“”。！.!]*$"#,
+        )
+        .unwrap()
+    });
+    CREDITS.is_match(text)
 }
 
 fn language(value: &str) -> Option<&'static str> {
@@ -172,13 +183,18 @@ impl Engine {
             Self::Whisper(host, history) => {
                 host.transcribe(&clip.pcm, lang, !finalized, history)?
             }
-            Self::Cloud(cloud) => Some(cloud.transcribe(&clip.pcm)?),
+            Self::Cloud(cloud) => Some(cloud.transcribe(&clip.pcm, lang)?),
             Self::Realtime(..) => unreachable!(),
         };
         if let Some(text) = result {
+            let text = if matches!(self, Self::Whisper(..)) && whisper_boilerplate(&text) {
+                ""
+            } else {
+                &text
+            };
             events.text(
                 finalized,
-                &text,
+                text,
                 clip.start,
                 clip.end,
                 before.elapsed().as_millis() as u64,
@@ -195,7 +211,26 @@ impl Engine {
     ) -> Result<(), String> {
         let mut vad = Vad::new();
         let mut partial_at = 0;
-        for packet in packets {
+        loop {
+            // WASAPI may stop issuing callbacks as soon as playback stops.
+            // While a task is open, a delayed result must still reach the UI
+            // without waiting for the next utterance or a manual stop.
+            let packet = match self {
+                Self::Realtime(rt, _) if rt.is_open() => {
+                    match packets.recv_timeout(std::time::Duration::from_millis(50)) {
+                        Ok(packet) => packet,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            rt.poll(events)?;
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+                _ => match packets.recv() {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                },
+            };
             // Split at most every 20 ms, retaining each original packet's clock.
             let mut remaining = packet.samples.len();
             for block in packet.samples.chunks(BLOCK) {
@@ -233,7 +268,7 @@ fn run(
     lang: &str,
     events: &Events,
     stop: &Stop,
-    source: impl FnOnce(mpsc::SyncSender<input::Packet>, Sender<()>) -> Result<(), String> + Send,
+    source: impl FnOnce(mpsc::SyncSender<input::Packet>, Sender<()>) -> Result<bool, String> + Send,
 ) -> Result<(), String> {
     if stop.load(Ordering::Acquire) {
         return Ok(());
@@ -242,26 +277,43 @@ fn run(
     // memory during cold start. Stop explicitly on overflow; never skip audio.
     let (tx, rx) = mpsc::sync_channel(18_000);
     let (ready, started) = mpsc::channel();
+    // Pause releases WASAPI immediately. If sound was captured, give the
+    // decoder a bounded grace period to process the in-memory first sentence.
+    // All device handles and packet senders are dropped before the wait.
+    let cancel_load = Arc::new(AtomicBool::new(false));
+    let (loaded, loading) = mpsc::channel::<()>();
     thread::scope(|scope| {
-        let producer = scope.spawn(|| {
+        let cancel = cancel_load.clone();
+        let producer = scope.spawn(move || {
             let result = source(tx, ready);
-            if result.is_err() {
-                stop.store(true, Ordering::Release)
+            if result.is_err() || (stop.load(Ordering::Acquire) && matches!(result, Ok(false))) {
+                cancel.store(true, Ordering::Release);
+            } else if stop.load(Ordering::Acquire)
+                && matches!(
+                    loading.recv_timeout(std::time::Duration::from_secs(75)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                )
+            {
+                cancel.store(true, Ordering::Release);
+                return Err("模型未能及时加载，未完成转写 · Model startup timed out. Transcript incomplete.".into());
             }
-            result
+            result.map(|_| ())
         });
         // Reap the device thread even if the decoder or a third-party binding panics.
         let guard = Capture(stop.clone());
         let result = if started.recv().is_ok() {
-            match backend.load(lang, events, stop) {
+            let engine = backend.load(lang, events, &cancel_load);
+            drop(loaded);
+            match engine {
                 Ok(mut engine) => {
                     engine.status(events);
                     engine.listen(rx, lang, events)
                 }
-                Err(_) if stop.load(Ordering::Acquire) => Ok(()),
+                Err(_) if cancel_load.load(Ordering::Acquire) => Ok(()),
                 Err(error) => Err(error),
             }
         } else {
+            drop(loaded);
             Ok(())
         };
         drop(guard);
@@ -272,9 +324,15 @@ fn run(
     })
 }
 
+/// Apply the same configuration checks as live capture without opening any
+/// device or making a connection. Model and service availability are separate.
+pub fn validate_config(cfg: &Config) -> Result<(), String> {
+    Backend::select(cfg).map(|_| ())
+}
+
 pub fn start(cfg: Config, me: bool, send: Sender<Value>) -> Result<Capture, String> {
     let backend = Backend::select(&cfg)?;
-    let (mic, lang) = (cfg.mic, cfg.language);
+    let (mic, output, lang) = (cfg.mic, cfg.output, cfg.language);
     let stop = Arc::new(AtomicBool::new(false));
     let worker = stop.clone();
     thread::Builder::new()
@@ -283,7 +341,7 @@ pub fn start(cfg: Config, me: bool, send: Sender<Value>) -> Result<Capture, Stri
             let events = Events { me, send };
             let outcome = std::panic::catch_unwind(|| {
                 run(backend, &lang, &events, &worker, |out, ready| {
-                    input::capture(&mic, &events, worker.clone(), out, ready)
+                    input::capture(&mic, &output, &events, worker.clone(), out, ready)
                 })
             })
             .unwrap_or_else(|_| Err("识别线程中断 · ASR thread stopped".into()));
@@ -300,13 +358,14 @@ pub fn start(cfg: Config, me: bool, send: Sender<Value>) -> Result<Capture, Stri
 /// service credentials. The settings page owns the returned cancellation handle.
 pub fn preview(cfg: &Config, me: bool, tx: Sender<Value>) -> Result<Capture, String> {
     let mic = if me { cfg.mic.clone() } else { String::new() };
+    let output = cfg.output.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let worker = stop.clone();
     thread::Builder::new()
         .name("input-preview".into())
         .spawn(move || {
             let events = Events { me, send: tx };
-            let outcome = std::panic::catch_unwind(|| input::preview(&mic,&events,worker.clone()))
+            let outcome = std::panic::catch_unwind(|| input::preview(&mic,&output,&events,worker.clone()))
                 .unwrap_or_else(|_| Err("设备试听中断 · Device preview failed".into()));
             if let Err(message) = outcome {
                 if !worker.load(Ordering::Acquire){

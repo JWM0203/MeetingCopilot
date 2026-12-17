@@ -318,7 +318,7 @@ impl Desk {
                     self.menu = Some(Menu::More)
                 }
                 "shot" => self.shot(),
-                "capture" => self.capture(0),
+                "capture" => self.toggle_transcription(),
                 "quit" => self.quit(ctx),
                 "settings" | "help" => {
                     self.hide(ctx, false);
@@ -385,7 +385,7 @@ impl Desk {
             self.hide(ctx, true)
         }
         if key(Key::Space) {
-            self.capture(0)
+            self.toggle_transcription()
         }
         if key(Key::N) {
             self.next_sample()
@@ -429,7 +429,7 @@ impl Desk {
             54.
         };
         let mut x = w - if tight { 12. } else { 18. };
-        let name = self.book.active().name.clone();
+        let name = self.book.active().display_name(self.cfg.ui_en).to_owned();
         let btn = if tight { 30. } else { 35. };
         if !drawer {
             x -= btn;
@@ -518,7 +518,7 @@ impl Desk {
                 r(x, y - 16., btn, 32.),
                 if mic { "\u{e720}" } else { "\u{ec54}" },
                 p,
-                false,
+                mic,
             ) {
                 self.capture(1)
             }
@@ -527,22 +527,22 @@ impl Desk {
                 ui,
                 "record",
                 r(x, y - 16., btn, 32.),
-                if self.inputs[0].active() {
+                if self.main_active() {
                     "\u{e769}"
                 } else {
                     "\u{e768}"
                 },
                 p,
-                !self.inputs[0].active(),
+                !self.main_active(),
             ) {
-                self.capture(0)
+                self.toggle_transcription()
             }
         }
         if w > 430. {
             x -= 58.;
             let millis = if self.demo {
                 746000 + self.demo_n as u64 * 19000
-            } else if self.inputs[0].active() {
+            } else if self.inputs.iter().any(|a| a.active()) {
                 now().saturating_sub(self.begin)
             } else {
                 0
@@ -559,14 +559,14 @@ impl Desk {
                 let v = if self.demo {
                     1.
                 } else {
-                    (self.inputs[0].level * 7.).clamp(0., 1.)
+                    (self.inputs[0].level.max(self.inputs[1].level) * 7.).clamp(0., 1.)
                 };
                 wave(
                     ui,
                     pos2(x, y),
                     16,
                     v,
-                    if self.inputs[0].started {
+                    if self.inputs.iter().any(|a| a.started) {
                         p.accent
                     } else {
                         p.dim
@@ -770,19 +770,23 @@ impl Desk {
                     ui.add_space(8.);
                     ui.horizontal(|ui| {
                         ui.add_space(pad - 6.);
-                        if ui
-                            .button(
-                                RichText::new(if self.inputs[0].active() {
-                                    self.t("正在聆听…", "Listening…")
-                                } else {
-                                    self.t("开始会议转写", "Start transcription")
-                                })
-                                .color(p.accent),
-                            )
-                            .clicked()
-                            && !self.inputs[0].active()
-                        {
-                            self.capture(0)
+                        let active = self.inputs.iter().any(|a| a.active() || a.stopping);
+                        let failure = self.inputs.iter().any(|a| !a.error.is_empty());
+                        let label = if active || failure {
+                            self.live_status()
+                        } else {
+                            match self.cfg.input_mode.as_str() {
+                                "both" => self.t("转写双方声音", "Transcribe both"),
+                                "mic" => self.t("转写麦克风", "Transcribe mic"),
+                                _ => self.t("转写会议声音", "Transcribe system audio"),
+                            }
+                        };
+                        if ui.button(RichText::new(label).color(p.accent)).clicked() {
+                            if active || failure {
+                                self.page(Page::Audio);
+                            } else {
+                                self.toggle_transcription();
+                            }
                         }
                     });
                 }
@@ -1012,26 +1016,45 @@ impl Desk {
                 self.range = None
             }
         } else {
-            let state = if self.inputs.iter().any(|a| a.started) {
-                self.t("正在聆听", "Listening")
-            } else if self.inputs.iter().any(|a| a.active()) {
-                self.t("准备中…", "Preparing…")
-            } else {
-                self.t("已暂停", "Paused")
-            };
-            if button(
+            let state = self.live_status();
+            // Reserve a separate lane for the level indicator, including for
+            // longer labels such as "Transcribing" and "未检测到声音".
+            let health = r(
+                pad - 6.,
+                by - 14.,
+                (w - 2. * pad - 83.).clamp(42., 127.),
+                28.,
+            );
+            if button(ui, "health", health, "", font(12.), p.dim, p, false) {
+                self.page(Page::Audio)
+            }
+            text(
                 ui,
-                "health",
-                r(pad - 6., by - 14., 94., 28.),
+                r(pad + 17., by - 14., health.width() - 23., 28.),
                 state,
                 font(12.),
                 p.dim,
-                p,
-                false,
-            ) {
-                self.page(Page::Audio)
-            }
-            wave(ui, pos2(pad - 1., by), 3, 0.54, p.accent);
+            );
+            let power = if self.demo {
+                0.54
+            } else {
+                self.inputs[0]
+                    .level
+                    .max(self.inputs[1].level)
+                    .sqrt()
+                    .clamp(0., 1.)
+            };
+            wave(
+                ui,
+                pos2(pad - 1., by),
+                3,
+                power,
+                if self.inputs.iter().any(|a| a.started) {
+                    p.accent
+                } else {
+                    p.dim
+                },
+            );
             if self.demo {
                 if button(
                     ui,

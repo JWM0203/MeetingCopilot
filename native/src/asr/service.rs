@@ -50,6 +50,7 @@ impl Cloud {
         validate(&endpoint, false)?;
         let mut builder = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(18))
             .no_proxy();
@@ -62,18 +63,27 @@ impl Cloud {
         let client = builder.build().map_err(|_| REQUEST_ERROR)?;
         Ok(Self { client, endpoint })
     }
-    pub fn transcribe(&self, pcm: &[f32]) -> Result<String, String> {
-        self.send(&wav(pcm))
+    pub fn transcribe(&self, pcm: &[f32], language: &str) -> Result<String, String> {
+        self.send(&wav(pcm), language)
     }
     pub fn probe(&self, language: &str) -> Result<(), String> {
-        let clip: &[u8] = if language == "en" {
+        let clip: &[u8] = if super::language(language) == Some("en") {
             include_bytes!("../../../resources/test-audio/asr-test-en.wav")
         } else {
             include_bytes!("../../../resources/test-audio/asr-test-zh.wav")
         };
-        self.send(clip).map(drop)
+        if !self
+            .send(clip, language)?
+            .chars()
+            .any(char::is_alphanumeric)
+        {
+            return Err(
+                "PROVIDER_ERROR · 测试音频未返回文字 · No transcript for the test audio".into(),
+            );
+        }
+        Ok(())
     }
-    fn send(&self, audio: &[u8]) -> Result<String, String> {
+    fn send(&self, audio: &[u8], language: &str) -> Result<String, String> {
         let base = self.endpoint.url.trim().trim_end_matches('/');
         let url = if base.ends_with("/chat/completions") {
             base.to_owned()
@@ -85,12 +95,19 @@ impl Cloud {
         if !key.is_empty() {
             request = request.bearer_auth(key)
         }
+        let model = self.endpoint.model.trim();
+        let mut body = json!({
+            "model":model,"stream":false,
+            "messages":[{"role":"user","content":[{"type":"input_audio",
+                "input_audio":{"data":STANDARD.encode(audio),"format":"wav"}}]}]
+        });
+        // MiMo's optional language setting is on the request, not the
+        // input_audio part. Keep custom OpenAI-compatible requests portable.
+        if model == "mimo-v2.5-asr" {
+            body["asr_options"] = json!({"language":super::language(language).unwrap_or("auto")});
+        }
         let response = request
-            .json(&json!({
-                "model":self.endpoint.model.trim(),"stream":false,
-                "messages":[{"role":"user","content":[{"type":"input_audio",
-                    "input_audio":{"data":STANDARD.encode(audio),"format":"wav"}}]}]
-            }))
+            .json(&body)
             .send()
             .map_err(|e| help::network(&e, !self.endpoint.proxy.trim().is_empty()))?;
         let status = response.status();
@@ -185,6 +202,7 @@ struct Task {
     samples: u64,
     silence: usize,
     pad_nano: bool,
+    last_input: Instant,
 }
 impl Task {
     fn open(
@@ -219,6 +237,7 @@ impl Task {
             pending: Vec::new(),
             samples: 0,
             silence: 0,
+            last_input: Instant::now(),
         };
         task.wait("task-started", events)?;
         task.timeout(1)?;
@@ -319,6 +338,7 @@ impl Task {
         Ok(())
     }
     fn push(&mut self, frame: &[f32], active: bool, events: &Events) -> Result<(), String> {
+        self.last_input = Instant::now();
         self.silence = if active {
             0
         } else {
@@ -326,13 +346,17 @@ impl Task {
         };
         self.pending.extend_from_slice(frame);
         if self.pending.len() >= 1600 {
-            self.write_pending()?;
-            for _ in 0..32 {
-                match self.read(events)?.as_deref() {
-                    Some("task-finished") => return Err(WS_ERROR.into()),
-                    None => break,
-                    _ => {}
-                }
+            self.exchange(events)?;
+        }
+        Ok(())
+    }
+    fn exchange(&mut self, events: &Events) -> Result<(), String> {
+        self.write_pending()?;
+        for _ in 0..32 {
+            match self.read(events)?.as_deref() {
+                Some("task-finished") => return Err(WS_ERROR.into()),
+                None => break,
+                _ => {}
             }
         }
         Ok(())
@@ -385,6 +409,22 @@ impl Realtime {
         let _ = task.socket.close(None);
         Ok(())
     }
+    pub fn is_open(&self) -> bool {
+        self.task.is_some()
+    }
+    pub fn poll(&mut self, events: &Events) -> Result<(), String> {
+        if let Some(task) = &mut self.task {
+            // A suspended input supplies neither speech nor the timed silence
+            // that normally ends a task. Drain replies and close it when idle.
+            if task.last_input.elapsed() >= Duration::from_secs(10) {
+                self.flush(events)?;
+                events.emit(json!({"kind":"asrWaiting"}));
+            } else {
+                task.exchange(events)?;
+            }
+        }
+        Ok(())
+    }
     pub fn push(&mut self, frame: &[f32], end: u64, events: &Events) -> Result<(), String> {
         let active = self.vad.voice(frame);
         if self.task.is_none() {
@@ -394,14 +434,17 @@ impl Realtime {
             }
             let prior = self.vad.preroll();
             let epoch = end.saturating_sub((frame.len() + prior.len()) as u64 / 16);
+            events.emit(json!({"kind":"asrConnecting"}));
             let mut task = Task::open(&self.ep, &self.lang, epoch, self.nano, events)?;
+            events.emit(json!({"kind":"asrConnected"}));
             task.pending = prior;
             self.task = Some(task);
         }
         let task = self.task.as_mut().unwrap();
         task.push(frame, active, events)?;
         if task.silence >= 160_000 {
-            self.flush(events)?
+            self.flush(events)?;
+            events.emit(json!({"kind":"asrWaiting"}));
         }
         Ok(())
     }

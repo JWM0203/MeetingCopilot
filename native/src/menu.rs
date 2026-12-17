@@ -449,7 +449,7 @@ impl Desk {
                     dismiss = true
                 }
                 if action(ui, t("重命名", "Rename"), "") {
-                    self.rename = Some(self.book.active().name.clone());
+                    self.rename = Some(self.book.active().display_name(en).to_owned());
                     dismiss = true
                 }
                 if action(ui, t("导出转写与问答", "Export transcript & Q&A"), "TXT") {
@@ -469,7 +469,7 @@ impl Desk {
                     let s = &self.book.sessions[i];
                     if action(
                         ui,
-                        &short(&s.name, 13),
+                        &short(s.display_name(en), 13),
                         if s.id == self.book.current_id {
                             "✓"
                         } else {

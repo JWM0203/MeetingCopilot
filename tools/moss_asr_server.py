@@ -289,9 +289,10 @@ async def main():
 
     import websockets
 
-    async with websockets.serve(handle, args.host, args.port, max_size=None):
-        log.info("listening on ws://%s:%d", args.host, args.port)
-        print(f"MOSS_ASR_READY ws://{args.host}:{args.port}", flush=True)
+    async with websockets.serve(handle, args.host, args.port, max_size=None) as server:
+        port = server.sockets[0].getsockname()[1]
+        log.info("listening on ws://%s:%d", args.host, port)
+        print(f"MOSS_ASR_READY ws://{args.host}:{port}", flush=True)
         await asyncio.Future()
 
 

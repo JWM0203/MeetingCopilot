@@ -69,13 +69,15 @@ def sample_marker(hwnd, xy, expected):
 
 with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
     settings = Path(folder) / "settings.dpapi"
-    def seed(on, setup=True):
-        value = json.dumps(dict(setup=setup, stealth=on, toggle="", shot="", alpha=55)).encode()
+    def seed(on, setup=True, **options):
+        value = json.dumps(dict(setup=setup, stealth=on, toggle="", shot="", alpha=55, **options)).encode()
         settings.write_bytes(win32crypt.CryptProtectData(value, "test", None, None, None, 1))
     def preferences():
         return json.loads(win32crypt.CryptUnprotectData(settings.read_bytes(),None,None,None,1)[1])
-    def smoke(expected, change, setup_phase=0):
+    def smoke(expected, change, setup_phase=0, *, sample=False):
         env = dict(os.environ, MC_NATIVE_HOME=folder)
+        if sample:
+            env.update(MC_ASR_OFFLINE="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = wc.SW_HIDE
@@ -101,11 +103,41 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
             check()
             def click(x,y):
                 point=win32api.MAKELONG(round(x*width/940),round(y*height/560))
-                gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point)
-                gui.PostMessage(hwnd,wc.WM_LBUTTONDOWN,wc.MK_LBUTTON,point)
-                gui.PostMessage(hwnd,wc.WM_LBUTTONUP,0,point)
+                if "--position-pointer" in sys.argv:
+                    # Align physical and posted positions. Windows can send
+                    # extra moves when a button captures/releases the mouse.
+                    target = gui.ClientToScreen(hwnd, (round(x*width/940), round(y*height/560)))
+                    assert gui.WindowFromPoint(target) == hwnd, "Test window is occluded"
+                    saved = gui.GetCursorPos()
+                    win32api.SetCursorPos(target)
+                    time.sleep(.08)
+                try:
+                    gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point)
+                    gui.PostMessage(hwnd,wc.WM_LBUTTONDOWN,wc.MK_LBUTTON,point)
+                    gui.PostMessage(hwnd,wc.WM_LBUTTONUP,0,point)
+                    time.sleep(.6)
+                finally:
+                    if "--position-pointer" in sys.argv and gui.GetCursorPos() == target:
+                        win32api.SetCursorPos(saved)
+            if sample:
+                import psutil
+                worker = psutil.Process(p.pid)
+                assert preferences()["backend"] == "local-realtime"
+                assert not (Path(folder) / "sessions.json").exists()
+                click(851, 28)  # Preferences
+                click(751, 69)  # Models
+                click(615, 214)  # Bundled speech, no capture
+                deadline = time.monotonic() + 90
+                while worker.children() and time.monotonic() < deadline:
+                    time.sleep(.2)
+                assert not worker.children(), "Local decoder did not exit"
                 time.sleep(.6)
-            if setup_phase == 1:
+                click(890, 530)  # Save the verdict
+                verdict = preferences()["verdicts"][5]
+                assert verdict and verdict["ok"], "No final words from the local decoder"
+                assert not (Path(folder) / "sessions.json").exists(), "Trial touched meeting history"
+                print("Packaged Paraformer returned final text without meeting history", flush=True)
+            elif setup_phase == 1:
                 click(886, 530)  # Plan -> models
                 click(622, 530)  # Save for later
                 cfg = preferences()
@@ -190,4 +222,7 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
         seed(True, setup=False)
         smoke(True,False,1)
         smoke(True,False,2)
+    if "--check-local-asr" in sys.argv:
+        seed(False, backend="local-realtime", localModel="paraformer-zh-streaming", language="zh")
+        smoke(False, False, sample=True)
 print("PASS: protected, unprotected, protected again with persisted settings")

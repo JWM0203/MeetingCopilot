@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
-from tools.funasr_device import device_candidates, run_with_device_fallback
+from tools.funasr_device import device_candidates, model_source, run_with_device_fallback
 
 
 class _Flag:
@@ -21,6 +24,27 @@ class _Torch:
 
 
 class FunasrDeviceTest(unittest.TestCase):
+    def test_complete_snapshot_uses_local_path_without_network(self):
+        with TemporaryDirectory(prefix="asr-缓存-") as root:
+            snapshot = Mock(return_value=root)
+            required = ["model.pt", "config.yaml"]
+            for name in required:
+                (Path(root) / name).write_bytes(b"cached")
+            source = model_source("repo/model", "alias", required, offline=False, snapshot=snapshot)
+            self.assertEqual(source, root)
+            snapshot.assert_called_once_with("repo/model", revision="master", local_files_only=True)
+
+    def test_missing_or_empty_weights_require_download_or_an_offline_error(self):
+        with TemporaryDirectory() as root:
+            required = ["model.pt"]
+            for snapshot in (Mock(return_value=root), Mock(side_effect=FileNotFoundError)):
+                (Path(root) / "model.pt").touch()
+                source = model_source("repo/model", "alias", required, offline=False, snapshot=snapshot)
+                self.assertEqual(source, "alias")
+                with self.assertRaises(FileNotFoundError):
+                    model_source("repo/model", "alias", required, offline=True, snapshot=snapshot)
+                self.assertTrue(all(call.kwargs["local_files_only"] for call in snapshot.call_args_list))
+
     def test_auto_order_is_cuda_then_mps_then_cpu(self):
         self.assertEqual(device_candidates("auto", _Torch(cuda=True, mps=True)), ["cuda:0", "cpu"])
         self.assertEqual(device_candidates("auto", _Torch(mps=True)), ["mps", "cpu"])

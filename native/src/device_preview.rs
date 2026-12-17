@@ -3,6 +3,93 @@ use crate::settings::{label, subtle};
 use serde_json::Value;
 use std::sync::mpsc::{channel, Receiver};
 
+pub fn missing_asr(cfg: &Config, en: bool) -> &'static str {
+    let key_missing = match cfg.backend.as_str() {
+        "cloud-realtime" => cfg.realtime.key.trim().is_empty(),
+        "cloud" => cfg.segment.key.trim().is_empty(),
+        _ => false,
+    };
+    if key_missing {
+        label(
+            en,
+            "缺少语音识别密钥。填写并保存，或切换到本地识别。",
+            "Enter and save an ASR key or choose a local engine.",
+        )
+    } else {
+        label(
+            en,
+            "请检查识别服务地址和模型。",
+            "Check the speech endpoint and model.",
+        )
+    }
+}
+
+// Translate only internal bilingual status strings. User speech is never passed here.
+pub fn status_text(raw: &str, en: bool) -> &str {
+    let mut fields = raw.rsplit(" · ");
+    if let (Some(english), Some(chinese)) = (fields.next(), fields.next()) {
+        if chinese.chars().any(|ch| ('一'..='鿿').contains(&ch)) && english.is_ascii() {
+            return label(en, chinese, english);
+        }
+    }
+    raw
+}
+
+impl desk::Input {
+    pub fn phase(&self, en: bool) -> &'static str {
+        let t = |a, b| label(en, a, b);
+        if !self.error.is_empty() {
+            return t("输入异常", "Input error");
+        }
+        if self.stopping {
+            return t("收尾中", "Finishing");
+        }
+        if !self.active() {
+            return t("已暂停", "Paused");
+        }
+        if !self.started {
+            return t("开启设备", "Opening");
+        }
+        if self.info.contains("Loading local model") {
+            return t("加载模型", "Loading");
+        }
+        if self.connecting {
+            return t("连接识别", "Connecting");
+        }
+        if self.signal == "silent" {
+            return t("未检测到声音", "No sound");
+        }
+        if self.connected || !self.partial.is_empty() {
+            return t("转写中", "Transcribing");
+        }
+        if self.signal == "ok" {
+            return t("收到声音", "Signal");
+        }
+        t("等待声音", "Waiting")
+    }
+}
+
+impl Desk {
+    pub fn live_status(&self) -> &'static str {
+        let en = self.cfg.ui_en;
+        if self.demo {
+            return self.t("正在聆听", "Listening");
+        }
+        if let Some(input) = self.inputs.iter().find(|a| !a.error.is_empty()) {
+            return input.phase(en);
+        }
+        if let Some(input) = self
+            .inputs
+            .iter()
+            .filter(|a| a.active() || a.stopping)
+            .max_by_key(|a| (a.signal == "ok", a.connecting, a.started))
+        {
+            return input.phase(en);
+        }
+        self.t("已暂停", "Paused")
+    }
+}
+
 #[derive(Default)]
 pub struct Preview {
     live: Option<asr::Capture>,
@@ -109,12 +196,31 @@ impl Desk {
                 if self.inputs[i].info.is_empty() {
                     subtle(ui, p, t("16 kHz · 单声道", "16 kHz · mono"))
                 } else {
-                    subtle(ui, p, &self.inputs[i].info)
+                    subtle(ui, p, status_text(&self.inputs[i].info, en))
                 }
             }
         });
         if !preview.error.is_empty() {
-            subtle(ui, p, &preview.error)
+            subtle(ui, p, status_text(&preview.error, en))
+        }
+        if !self.inputs[i].error.is_empty() {
+            subtle(ui, p, status_text(&self.inputs[i].error, en));
+        } else if active && !self.demo && self.inputs[i].signal == "silent" {
+            subtle(
+                ui,
+                p,
+                if i == 0 {
+                    t(
+                        "未检测到声音，请核对会议的播放设备。",
+                        "No sound. Check the meeting's output device.",
+                    )
+                } else {
+                    t(
+                        "未检测到声音，请检查麦克风是否静音。",
+                        "No sound. Check the microphone mute switch.",
+                    )
+                },
+            );
         }
         if i == 1 && !self.demo {
             let mode = if active {
@@ -179,7 +285,12 @@ impl Desk {
             } else {
                 "idle"
             };
-            format!("{state} · {} frames", a.frames)
+            format!(
+                "{state} · {} frames · {} final · {}",
+                a.frames,
+                a.segments,
+                a.phase(true)
+            )
         };
         let protection = match self.protected {
             Some(true) => "on",

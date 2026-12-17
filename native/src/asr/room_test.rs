@@ -98,8 +98,8 @@ fn real_room_echo() {
     let (tx, rx) = mpsc::sync_channel(128);
     let (fail, errors) = mpsc::sync_channel(2);
     let requested = std::env::var("MC_ROOM_MIC").unwrap_or_default();
-    let input = open(true, &requested, tx, fail, stop.clone()).unwrap();
-    let mut reference = Reference::start(stop.clone()).unwrap();
+    let input = open(Source::Microphone(&requested), tx, fail, stop.clone()).unwrap();
+    let mut reference = Reference::start("", stop.clone()).unwrap();
     let mut aec = Processor::new(true);
     let mut comparison = Processor::new(false);
     let mut far = Vec::new();

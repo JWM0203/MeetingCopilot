@@ -1,11 +1,9 @@
 """Cache-only wrapper for the ignored local-model test. Never used by the app."""
-import functools
-import importlib
 import os
 import runpy
 import sys
 
-os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+os.environ.update(MC_ASR_OFFLINE="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
 
 
 def offline(event, args):
@@ -20,8 +18,5 @@ sys.argv.pop(0)
 if sys.argv[0] == "-c":
     exec(sys.argv.pop(1))
 else:
-    if sys.argv[0].endswith("funasr_stream_server.py"):
-        hub = importlib.import_module("modelscope.hub.snapshot_download")
-        hub.snapshot_download = functools.partial(hub.snapshot_download, local_files_only=True)
     sys.path.insert(0, os.path.dirname(sys.argv[0]))
     runpy.run_path(sys.argv[0], run_name="__main__")

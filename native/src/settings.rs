@@ -481,7 +481,11 @@ impl Desk {
         let status = if self.demo {
             t("演示", "Demo")
         } else if self.probe_busy {
-            t("正在测试…", "Testing…")
+            if self.sample_run {
+                t("正在转写样本…", "Testing speech…")
+            } else {
+                t("正在测试…", "Testing…")
+            }
         } else if self.launch_protection != self.draft.stealth {
             t("下次启动生效", "On restart")
         } else {
@@ -616,11 +620,23 @@ impl Desk {
                     p,
                     t("界面语言", "Interface"),
                     &mut self.draft.ui_en,
-                    &[(false, "中文"), (true, "English")],
+                    &[(false, t("中文", "Chinese")), (true, "English")],
                 );
             }
             Page::Audio => {
                 title(ui, p, t("输入设备", "Inputs"));
+                select(
+                    ui,
+                    p,
+                    "inputMode",
+                    t("开始转写时", "On start"),
+                    &mut self.draft.input_mode,
+                    &[
+                        ("", t("会议声音", "System audio")),
+                        ("both", t("会议声音和麦克风", "System + mic")),
+                        ("mic", t("仅麦克风", "Mic only")),
+                    ],
+                );
                 if !self.cfg.same_route(&self.draft, true) {
                     subtle(
                         ui,
@@ -656,6 +672,18 @@ impl Desk {
                         }
                     }
                     self.meter(ui, p, i, active);
+                    if i == 0 {
+                        let mut outputs = vec![("", t("系统默认", "Default device"))];
+                        outputs.extend(self.outputs.iter().map(|s| (s.as_str(), s.as_str())));
+                        select(
+                            ui,
+                            p,
+                            "outputDevice",
+                            t("播放设备", "Output"),
+                            &mut self.draft.output,
+                            &outputs,
+                        );
+                    }
                 }
                 let before = self.draft.mic.clone();
                 let mut items = vec![("", t("系统默认", "Default device"))];
@@ -672,6 +700,7 @@ impl Desk {
                     self.previews[1] = Default::default();
                 }
                 if ui.button(t("刷新设备", "Refresh inputs")).clicked() && !self.demo {
+                    self.outputs = asr::outputs();
                     self.devices = asr::devices()
                 }
                 if self.guiding {
@@ -724,7 +753,7 @@ impl Desk {
                     p,
                     t("回答语言", "Language"),
                     &mut self.draft.english,
-                    &[(false, "中文"), (true, "English")],
+                    &[(false, t("中文", "Chinese")), (true, "English")],
                 );
                 toggle(
                     ui,
@@ -899,7 +928,7 @@ impl Desk {
                     ("Esc", "关闭面板", "Dismiss"),
                     ("N", "演示下一句", "Next demo line"),
                     ("M", "我的麦克风", "Microphone"),
-                    ("Space", "会议声音", "Meeting"),
+                    ("Space", "开始或暂停转写", "Start or pause"),
                     ("T", "双语转写", "Translate"),
                     ("R", "重新回答", "Retry"),
                     ("Ctrl + K", "更多操作", "More actions"),
@@ -930,6 +959,34 @@ impl Desk {
                 ("cloud", t("云端分段", "Cloud segments")),
             ],
         );
+        if !self.demo && asr::validate_config(&self.draft).is_err() {
+            let why = crate::device_preview::missing_asr(&self.draft, en);
+            ui.add(egui::Label::new(RichText::new(why).color(p.fg).size(13.)).wrap());
+        } else if !self.demo {
+            let cloud = self.draft.backend.starts_with("cloud");
+            let enabled = !self.probe_busy;
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(t("试转写", "Test speech")))
+                    .clicked()
+                {
+                    self.test_speech(ui);
+                }
+                subtle(
+                    ui,
+                    p,
+                    if cloud {
+                        t(
+                            "仅发送内置语音，可能计费",
+                            "Built-in sample only. Charges may apply.",
+                        )
+                    } else {
+                        t("内置语音 · 不开麦克风", "Built-in audio · Mic off")
+                    },
+                );
+            });
+        }
+        self.probe_message(ui, p, 0);
         match self.draft.backend.as_str() {
             "local-realtime" => select(
                 ui,
@@ -950,7 +1007,20 @@ impl Desk {
                 ],
             ),
             "local" => {
-                ui.label("Whisper large-v3-turbo");
+                let model = std::env::var("MC_WHISPER_MODEL")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "large-v3-turbo".into());
+                let name = if model.len() <= 35
+                    && model
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || "-._".contains(ch))
+                {
+                    &model
+                } else {
+                    t("自定义模型", "Custom model")
+                };
+                ui.label(format!("Whisper {name}"));
             }
             "cloud-realtime" => {
                 if endpoint(
@@ -1019,7 +1089,6 @@ impl Desk {
                 self.test_connection(ui, 0)
             }
         }
-        self.probe_message(ui, p, 0);
         select(
             ui,
             p,
@@ -1028,7 +1097,7 @@ impl Desk {
             &mut self.draft.language,
             &[
                 ("auto", t("自动检测", "Auto")),
-                ("zh", "中文"),
+                ("zh", t("中文", "Chinese")),
                 ("en", "English"),
             ],
         );

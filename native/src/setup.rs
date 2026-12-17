@@ -225,9 +225,15 @@ const START: &str = "connection-start";
 
 impl Desk {
     pub fn test_connection(&mut self, ui: &Ui, role: usize) {
+        self.test_service(ui, role, false);
+    }
+    pub fn test_speech(&mut self, ui: &Ui) {
+        self.test_service(ui, 0, true);
+    }
+    fn test_service(&mut self, ui: &Ui, role: usize, sample: bool) {
         if !self.demo && !self.probe_busy {
             let start = now();
-            self.probe(role);
+            self.probe(role, sample);
             ui.data_mut(|data| data.insert_temp(egui::Id::new(START), (self.probe_seq, start)));
         }
     }
@@ -262,17 +268,44 @@ impl Desk {
         let en = self.draft.ui_en;
         let t = |zh, english| label(en, zh, english);
         let slot = self.draft.test_slot(role);
+        let trial = role == 0
+            && self.sample_run
+            && self.checked.as_ref().is_some_and(|(idx, c)| {
+                *idx == role && c.test_slot(role) == slot && c.same_test(&self.draft, slot)
+            });
         if self.probe_busy
             && self.checked.as_ref().is_some_and(|(index, cfg)| {
                 *index == role && cfg.test_slot(role) == slot && cfg.same_test(&self.draft, slot)
             })
         {
-            subtle(ui, p, t("正在测试…", "Testing…"));
+            if !trial {
+                subtle(ui, p, t("正在测试…", "Testing…"));
+            }
             return;
         }
         let Some(v) = self.draft.verdicts[slot] else {
             return;
         };
+        if trial && !self.settings_message.is_empty() {
+            let result = if v.ok {
+                format!(
+                    "{}   {}",
+                    t("识别结果", "Transcript"),
+                    self.settings_message
+                )
+            } else {
+                crate::device_preview::status_text(&self.settings_message, en).to_owned()
+            };
+            ui.add(
+                egui::Label::new(RichText::new(result).size(14.).color(if v.ok {
+                    p.accent
+                } else {
+                    p.fg
+                }))
+                .wrap(),
+            );
+            return;
+        }
         let last = ui
             .data(|data| data.get_temp::<Details>(detail_id(slot)))
             .filter(|info| info.matches(v));

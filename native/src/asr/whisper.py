@@ -35,19 +35,28 @@ def reply(payload):
     print("MC_WHISPER " + json.dumps(payload, ensure_ascii=True), file=output, flush=True)
 
 
+def resolve_model(name, cache, *, lookup, offline):
+    """Check both the app cache and the user's standard HF cache before downloading."""
+    if os.path.isdir(name):
+        return name
+    for root in (cache, None):
+        try:
+            return lookup(name, cache_dir=root, local_files_only=True)
+        except (OSError, ValueError):
+            continue
+    if offline:
+        raise FileNotFoundError("Whisper model is not cached")
+    return lookup(name, cache_dir=cache)
+
+
 def load(device):
     params = dict(
         device=device,
         compute_type="float16" if device == "cuda" else "int8",
         download_root=CACHE,
     )
-    try:
-        # A populated cache should not require a Hub request at startup.
-        engine = WhisperModel(MODEL, local_files_only=True, **params)
-    except (OSError, ValueError):
-        if os.getenv("HF_HUB_OFFLINE", "").upper() in ("1", "TRUE", "YES", "ON"):
-            raise
-        engine = WhisperModel(MODEL, **params)
+    # Resolve the exact checkpoint only once, even when retrying on CPU.
+    engine = WhisperModel(MODEL, local_files_only=True, **params)
     # CUDA binary incompatibilities sometimes surface only at first decode.
     list(engine.transcribe(np.zeros(8000, np.float32), language="en", beam_size=1)[0])
     return engine
@@ -103,7 +112,13 @@ if __name__ == "__main__":
     import ctranslate2
     import numpy as np
     from faster_whisper import WhisperModel
+    from faster_whisper.utils import download_model
 
     CACHE = sys.argv[1]
-    MODEL = os.environ.get("MC_WHISPER_MODEL") or "large-v3-turbo"
+    MODEL = resolve_model(
+        os.environ.get("MC_WHISPER_MODEL") or "large-v3-turbo",
+        CACHE,
+        lookup=download_model,
+        offline=os.getenv("HF_HUB_OFFLINE", "").upper() in ("1", "TRUE", "YES", "ON"),
+    )
     main()
