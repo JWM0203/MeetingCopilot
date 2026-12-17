@@ -1,0 +1,38 @@
+# Create the README GIFs from egui's own framebuffer. Never read the Windows desktop.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Executable
+)
+$ErrorActionPreference = 'Stop'
+$exe = (Resolve-Path -LiteralPath $Executable).Path
+$frames = Join-Path ([IO.Path]::GetTempPath()) ('mc-demo-' + [guid]::NewGuid())
+$assets = Join-Path $PSScriptRoot '../docs/windows/native'
+$null = New-Item -ItemType Directory -Path $frames
+$null = New-Item -ItemType Directory -Force -Path $assets
+$p = Start-Process -FilePath $exe -ArgumentList ('--demo --record "' + $frames + '"') -PassThru -WindowStyle Hidden
+if (-not $p.WaitForExit(60000) -or $p.ExitCode -or @(Get-ChildItem -LiteralPath $frames -Filter '*.png').Count -ne 31) {
+    throw 'The native demo did not finish recording.'
+}
+
+function Write-PreviewAnimation([string]$Name, [string[]]$Timeline) {
+    $list = Join-Path $frames "$Name.ffconcat"
+    $file = Join-Path $assets "$Name.gif"
+    $spec = @('ffconcat version 1.0')
+    foreach ($entry in $Timeline) {
+        $frame, $delay = $entry.Split(',')
+        $spec += "file '$frame.png'"
+        $spec += "duration $delay"
+    }
+    $spec += "file '$frame.png'"
+    Set-Content -LiteralPath $list -Encoding ascii -Value $spec
+    $filter = 'fps=8,scale=940:560:flags=lanczos,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle'
+    & ffmpeg.exe -loglevel error -y -f concat -safe 0 -i $list -vf $filter -loop 0 $file
+    if ($LASTEXITCODE) { throw "Could not encode $Name" }
+    & ffprobe.exe -v error -select_streams v:0 -show_entries stream=width,height,duration,nb_frames -of csv $file
+    if ($LASTEXITCODE) { throw "Could not validate $Name" }
+}
+Write-PreviewAnimation 'meeting' @('00,2.6','01,2.4','02,2.2','13,1.8','14,2.2','19,2.4')
+Write-PreviewAnimation 'models' @('23,2.4','20,2.0','22,2.2','21,2.0','11,2.2','15,2.0')
+Write-PreviewAnimation 'appearance' @('24,1.6','25,0.25','26,0.25','27,1.0','28,0.25','29,0.25','30,1.1','03,1.7','04,0.25','05,0.25','06,0.25','07,0.7','08,2.0')
+Copy-Item -LiteralPath (Join-Path $frames '00.png') -Destination (Join-Path $assets 'meeting.png') -Force
+Write-Output $frames

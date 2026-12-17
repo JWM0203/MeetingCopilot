@@ -1,0 +1,70 @@
+Unicode true
+RequestExecutionLevel user
+Name "MeetingCopilot Native Preview"
+OutFile "${OUTFILE}"
+InstallDir "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview"
+Icon "..\build\icon.ico"
+UninstallIcon "..\build\icon.ico"
+SetCompressor /SOLID lzma
+!include "FileFunc.nsh"
+!define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MeetingCopilotNativePreview"
+Page instfiles
+UninstPage uninstConfirm
+UninstPage instfiles
+
+Section "Desktop"
+  ; The test mode writes only to the supplied isolated directory.
+  ClearErrors
+  ${GetParameters} $0
+  ${GetOptions} $0 "/SMOKE" $1
+  IfErrors normal
+  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 copy
+  Abort
+normal:
+  StrCpy $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview"
+copy:
+  SetOutPath "$INSTDIR"
+  File "${STAGE}\MeetingCopilot.exe"
+  File "${STAGE}\LICENSE"
+  File "${STAGE}\requirements-funasr.txt"
+  File "${STAGE}\requirements-moss.txt"
+  SetOutPath "$INSTDIR\tools"
+  File "${STAGE}\tools\funasr_stream_server.py"
+  File "${STAGE}\tools\funasr_device.py"
+  File "${STAGE}\tools\moss_asr_server.py"
+  File "${STAGE}\tools\moss_asr_utils.py"
+  SetOutPath "$INSTDIR"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
+  CreateShortcut "$SMPROGRAMS\MeetingCopilot Native Preview.lnk" "$INSTDIR\MeetingCopilot.exe"
+  WriteRegStr HKCU "${APPKEY}" "DisplayName" "MeetingCopilot Native Preview"
+  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\MeetingCopilot.exe"
+  WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+done:
+SectionEnd
+
+Section "Uninstall"
+  ; Keep the user profile and any files added by the user.
+  Delete "$INSTDIR\MeetingCopilot.exe"
+  IfFileExists "$INSTDIR\MeetingCopilot.exe" 0 cleaned
+  Abort
+cleaned:
+  Delete "$INSTDIR\tools\funasr_stream_server.py"
+  Delete "$INSTDIR\tools\funasr_device.py"
+  Delete "$INSTDIR\tools\moss_asr_server.py"
+  Delete "$INSTDIR\tools\moss_asr_utils.py"
+  RMDir "$INSTDIR\tools"
+  Delete "$INSTDIR\requirements-funasr.txt"
+  Delete "$INSTDIR\requirements-moss.txt"
+  Delete "$INSTDIR\LICENSE"
+  StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
+  Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
+  DeleteRegKey HKCU "${APPKEY}"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MeetingCopilotNative"
+  StrCmp $0 '"$INSTDIR\MeetingCopilot.exe"' 0 done
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MeetingCopilotNative"
+done:
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+SectionEnd
