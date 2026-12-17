@@ -1,4 +1,4 @@
-"""Opt-in, own-HWND Windows smoke test. No global input events or desktop captures."""
+"""Own-HWND Windows smoke test. Optional compositor check samples synthetic markers."""
 import ctypes as c
 import json
 import os
@@ -17,14 +17,64 @@ import win32process
 api = c.windll.user32
 api.SetProcessDpiAwarenessContext(c.c_void_p(-4))
 exe = Path(sys.argv[1]).resolve(strict=True)
+
+
+def sample_marker(hwnd, xy, expected):
+    """Compare a single pixel over two system-color patches behind this app.
+
+    Never save captured data. A single GDI path does not cover meeting clients.
+    """
+    x, y = gui.ClientToScreen(hwnd, xy)
+    samples = []
+    for style in (wc.SS_BLACKRECT, wc.SS_WHITERECT):
+        patch = gui.CreateWindowEx(
+            wc.WS_EX_NOACTIVATE | wc.WS_EX_TOOLWINDOW | wc.WS_EX_TOPMOST,
+            "STATIC", "", wc.WS_POPUP | style, x - 15, y - 15, 31, 31,
+            0, 0, 0, None,
+        )
+        try:
+            gui.SetWindowPos(patch, hwnd, x - 15, y - 15, 31, 31,
+                             wc.SWP_NOACTIVATE | wc.SWP_SHOWWINDOW)
+            gui.UpdateWindow(patch)
+            c.windll.dwmapi.DwmFlush()
+            time.sleep(.16)
+            assert gui.WindowFromPoint((x, y)) == hwnd, "The test surface is occluded"
+            dc = gui.GetDC(0)
+            dest = gui.CreateCompatibleDC(dc)
+            pixel = gui.CreateCompatibleBitmap(dc, 1, 1)
+            old = gui.SelectObject(dest, pixel)
+            try:
+                gui.BitBlt(dest, 0, 0, 1, 1, dc, x, y, wc.SRCCOPY | 0x40000000)
+                color = gui.GetPixel(dest,0,0)
+                assert 0 <= color <= 0xffffff
+                samples.append(tuple((color >> shift) & 255 for shift in (0,8,16)))
+            finally:
+                gui.SelectObject(dest, old)
+                gui.DeleteObject(pixel)
+                gui.DeleteDC(dest)
+                gui.ReleaseDC(0, dc)
+        finally:
+            gui.DestroyWindow(patch)
+    # STATIC rectangles use system colors. SS_BLACKRECT is dark gray on some themes.
+    colors = [win32api.GetSysColor(i) for i in (wc.COLOR_3DDKSHADOW, wc.COLOR_3DHILIGHT)]
+    assert colors[0] != colors[1], "Indistinguishable test colors"
+    follows_patch = all(
+        abs(sample - ((color >> (8 * i)) & 255)) < 8
+        for rgb, color in zip(samples, colors)
+        for i, sample in enumerate(rgb)
+    )
+    print("GDI marker visible through app:", follows_patch, flush=True)
+    assert follows_patch == expected, "Unexpected GDI marker result"
+
+
 with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
     settings = Path(folder) / "settings.dpapi"
-    def seed(on):
-        value = json.dumps(dict(setup=True, stealth=on, toggle="", shot="", alpha=55)).encode()
+    def seed(on, setup=True):
+        value = json.dumps(dict(setup=setup, stealth=on, toggle="", shot="", alpha=55)).encode()
         settings.write_bytes(win32crypt.CryptProtectData(value, "test", None, None, None, 1))
-    def saved():
-        return json.loads(win32crypt.CryptUnprotectData(settings.read_bytes(),None,None,None,1)[1])["stealth"]
-    def smoke(expected, change):
+    def preferences():
+        return json.loads(win32crypt.CryptUnprotectData(settings.read_bytes(),None,None,None,1)[1])
+    def smoke(expected, change, setup_phase=0):
         env = dict(os.environ, MC_NATIVE_HOME=folder)
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -52,17 +102,78 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
             def click(x,y):
                 point=win32api.MAKELONG(round(x*width/940),round(y*height/560))
                 gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point)
-
                 gui.PostMessage(hwnd,wc.WM_LBUTTONDOWN,wc.MK_LBUTTON,point)
-
                 gui.PostMessage(hwnd,wc.WM_LBUTTONUP,0,point)
                 time.sleep(.6)
-            if change:
+            if setup_phase == 1:
+                click(886, 530)  # Plan -> models
+                click(622, 530)  # Save for later
+                cfg = preferences()
+                assert not cfg["setup"] and cfg["setupStep"] == 1
+                print("Quick setup saved at Models", flush=True)
+            elif setup_phase == 2:
+                click(884, 531)  # Models -> local meters
+                click(888, 532)  # Meters -> review
+                click(891, 529)  # Finish
+                cfg = preferences()
+                assert cfg["setup"] and cfg["setupStep"] == 0
+                assert not any(cfg[role]["key"] for role in ("text", "vision", "realtime", "segment"))
+                print("Quick setup resumed and finished without credentials", flush=True)
+            elif change:
+                if "--check-compositor" in sys.argv:
+                    def window_classes():
+                        visible = {}
+                        def owned(window, _):
+                            if win32process.GetWindowThreadProcessId(window)[1] == p.pid and gui.IsWindowVisible(window):
+                                visible[window] = (gui.GetClassName(window), len(gui.GetWindowText(window)))
+                        gui.EnumWindows(owned, None)
+                        return visible
+                    baseline = window_classes()
+                    assert hwnd in baseline and all(
+                        key == hwnd or value == ("Winit Thread Event Target", 0)
+                        for key,value in baseline.items()
+                    ), "Unexpected window at startup"
+                    # Keep hover and click distinct so winit sees a new pointer
+                    # position when the OS cursor is outside the test window.
+                    point = win32api.MAKELONG(round(796*width/940),round(28*height/560))
+                    gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point)
+                    time.sleep(1.15)
+                    assert window_classes() == baseline, "New window on hover"
                 click(800,29)
                 click(875,140)
-                print("saved preference", saved(),flush=True)
+                if "--check-compositor" in sys.argv:
+                    assert window_classes() == baseline, "New window with shield menu"
+                    for x,y in ((680,100),(320,300)):
+                        sample_marker(hwnd,(round(x*width/940),round(y*height/560)),expected)
+                print("saved preference", preferences()["stealth"],flush=True)
                 check()
-                assert saved() != expected, "toggle was not persisted"
+                assert preferences()["stealth"] != expected, "toggle was not persisted"
+            elif "--check-compositor" in sys.argv:
+                def appearance(alpha, frost):
+                    cfg = preferences()
+                    value = c.c_int()
+                    hr = c.windll.dwmapi.DwmGetWindowAttribute(
+                        c.c_void_p(hwnd), 38, c.byref(value), c.sizeof(value))
+                    print("Opacity / frost / backdrop / HRESULT:", cfg["alpha"],
+                          cfg["frost"], value.value, hr, flush=True)
+                    assert (cfg["alpha"], cfg["frost"]) == (alpha, frost)
+                    if hr == 0:
+                        assert value.value == (3 if frost and alpha < 100 else 1)
+                click(750, 29)
+                appearance(55, True)
+                click(752, 165)
+                appearance(55, False)
+                click(748, 166)
+                appearance(55, True)
+                click(557, 132)
+                appearance(15, True)
+                click(680, 132)
+                appearance(80, True)
+                click(743, 130)
+                appearance(100, True)
+                click(620, 131)
+                appearance(55, True)
+                check()
         finally:
             for window in found:
                 if gui.IsWindow(window): gui.PostMessage(window,wc.WM_CLOSE,0,0)
@@ -75,4 +186,8 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
     smoke(True,True)
     smoke(False,True)
     smoke(True,False)
+    if "--check-compositor" in sys.argv:
+        seed(True, setup=False)
+        smoke(True,False,1)
+        smoke(True,False,2)
 print("PASS: protected, unprotected, protected again with persisted settings")

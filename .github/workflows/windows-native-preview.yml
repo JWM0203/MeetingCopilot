@@ -1,0 +1,35 @@
+name: Native Windows preview checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'shared/providerCatalog.ts'
+      - 'resources/**'
+      - 'tools/*.py'
+      - 'test/fixtures/**'
+      - 'requirements-*.txt'
+      - '.github/workflows/windows-native-preview.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the Rust toolchain
+        run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - name: Check formatting
+        run: cargo +1.95.0 fmt --manifest-path native/Cargo.toml -- --check
+      - name: Check the desktop and tests
+        run: cargo +1.95.0 clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Test Whisper language selection without weights
+        run: python -B native/src/asr/test_whisper_language.py
+      - name: Test and check the portable file list
+        env:
+          RUSTUP_TOOLCHAIN: '1.95.0'
+        run: ./native/build-windows.ps1 -PortableOnly
