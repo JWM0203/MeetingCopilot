@@ -19,6 +19,23 @@ api.SetProcessDpiAwarenessContext(c.c_void_p(-4))
 exe = Path(sys.argv[1]).resolve(strict=True)
 
 
+def check_outline(hwnd):
+    # A transparent painted corner alone still leaves rectangular acrylic.
+    _, _, w, h = gui.GetClientRect(hwnd)
+    gdi = c.windll.gdi32
+    gdi.CreateRectRgn.restype = c.c_void_p
+    region = c.c_void_p(gdi.CreateRectRgn(0, 0, 0, 0))
+    assert region.value
+    try:
+        assert api.GetWindowRgn(c.c_void_p(hwnd), region) == 3, "Expected a rounded window region"
+        for x, y in ((0, 0), (w - 1, 0), (w - 1, h - 1), (0, h - 1)):
+            assert not gdi.PtInRegion(region, x, y), ("Square corner", x, y)
+        assert gdi.PtInRegion(region, w - 1, h // 2)
+        assert gdi.PtInRegion(region, w // 2, h - 1)
+    finally:
+        gdi.DeleteObject(region)
+
+
 def sample_marker(hwnd, xy, expected):
     """Compare a single pixel over two system-color patches behind this app.
 
@@ -129,28 +146,54 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                         targets.append(window)
                 gui.EnumWindows(collect_tray, None)
                 assert len(targets) == 1
-                def right_click():
+                def right_click(protected):
                     for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
                         gui.PostMessage(targets[0], 6002, 0, event)
-                    time.sleep(.6)
-                right_click()
-                click(755, 98)    # Settings
+                    time.sleep(.45)
+                    popups = []
+                    def collect_popup(window, _):
+                        if (win32process.GetWindowThreadProcessId(window)[1] == p.pid
+                                and gui.GetClassName(window) == "MeetingCopilot.TrayMenu"
+                                and gui.IsWindowVisible(window)):
+                            popups.append(window)
+                    gui.EnumWindows(collect_popup, None)
+                    assert len(popups) == 1, "No standalone tray popup"
+                    menu = popups[0]
+                    val = c.c_ulong()
+                    assert api.GetWindowDisplayAffinity(c.c_void_p(menu), c.byref(val))
+                    assert val.value == (17 if protected else 0), "Incorrect tray protection"
+                    return menu
+                def choose(menu, row):
+                    for key in [wc.VK_HOME] + [wc.VK_DOWN] * row + [wc.VK_RETURN]:
+                        gui.PostMessage(menu, wc.WM_KEYDOWN, key, 1)
+                        time.sleep(.05)
+                    time.sleep(.55)
+                    assert not gui.IsWindow(menu) or not gui.IsWindowVisible(menu)
+                choose(right_click(expected), 1)  # Settings
                 click(894, 69)    # More
                 click(897, 148)   # Live protection
                 check(not expected)
                 click(822, 531)   # Cancel the remaining draft
                 assert preferences()["stealth"] != expected
                 check(not expected)
-                right_click()
-                click(755, 161)   # Hide
                 target = gui.ClientToScreen(hwnd, (120, 110))
+                choose(right_click(not expected), 0)  # Hide
                 assert gui.WindowFromPoint(target) != hwnd, "Hide failed"
-                right_click()     # Reopen while hidden
+                menu = right_click(not expected)
+                assert gui.WindowFromPoint(target) != hwnd, "Right-click revealed the hidden app"
+                gui.PostMessage(menu, wc.WM_KEYDOWN, wc.VK_ESCAPE, 1)
+                time.sleep(.3)
+                assert not gui.IsWindow(menu) or not gui.IsWindowVisible(menu)
+                assert gui.WindowFromPoint(target) != hwnd, "Dismissal revealed the hidden app"
+                choose(right_click(not expected), 2)  # Restore directly into Audio
                 assert gui.WindowFromPoint(target) == hwnd, "Tray restore failed"
                 check(not expected)
-                click(755, 199)   # Quit
+                click(910, 26)
+                choose(right_click(not expected), 0)
+                assert gui.WindowFromPoint(target) != hwnd
+                choose(right_click(not expected), 3)  # Quit with the main window hidden
                 assert p.wait(timeout=5) == 0
-                print("PASS: tray settings, live toggle, cancel, hide, restore and quit")
+                print("PASS: standalone tray settings, toggle, cancel, hidden menu, audio and quit")
                 return
             if sample:
                 import psutil
@@ -238,7 +281,13 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                 appearance(100, True)
                 click(620, 131)
                 appearance(55, True)
+                check_outline(hwnd)
+                gui.SetWindowPos(hwnd, 0, 0, 0, round(width * .9), round(height * .9),
+                                 wc.SWP_NOACTIVATE | wc.SWP_NOMOVE | wc.SWP_NOZORDER)
+                time.sleep(.6)
+                check_outline(hwnd)
                 check()
+                print("PASS: four clipped corners before and after resize")
         finally:
             for window in found:
                 if gui.IsWindow(window): gui.PostMessage(window,wc.WM_CLOSE,0,0)

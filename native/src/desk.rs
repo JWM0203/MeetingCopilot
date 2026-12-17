@@ -28,7 +28,6 @@ pub enum Menu {
     Size,
     Opacity,
     History,
-    Tray,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hint {
@@ -127,6 +126,7 @@ pub struct Desk {
     pub probe_busy: bool,
     pub sample_run: bool,
     pub glass: Option<bool>,
+    pub outline: Option<(i32, i32, i32)>,
     pub check_at: u64,
     pub begin: u64,
     pub demo_n: usize,
@@ -246,6 +246,7 @@ impl Desk {
             sample_run: false,
             quitting: false,
             glass: None,
+            outline: None,
             check_at: now() + 2000,
             begin: now(),
             demo_n: 0,
@@ -855,6 +856,63 @@ impl Desk {
             enqueue(&tx, json!({"kind":"memo","sid":sid,"text":text}))
         });
     }
+    fn set_reply_language(&mut self, english: bool) {
+        self.scroll_answer = true;
+        if self.cfg.english != english {
+            let mut cfg = self.cfg.clone();
+            cfg.english = english;
+            if self.save_cfg(cfg) {
+                self.draft.english = english;
+            }
+        }
+    }
+
+    pub fn toggle_reply_language(&mut self) {
+        let Some(turn) = self.shown() else { return };
+        if turn.translating || turn.status != "done" || turn.text.trim().is_empty() {
+            return;
+        }
+        let english = !turn.displayed_english();
+        let id = turn.id.clone();
+        let sid = self.book.current_id.clone();
+        let Some(turn) = self.book.edit().turns.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if let Some(cached) = &mut turn.reply_translation {
+            cached.visible = !cached.visible;
+            self.set_reply_language(english);
+            self.mark();
+            return;
+        }
+        if self.demo {
+            let text = showcase::reply(&turn.label, english, self.cfg.brief).text;
+            turn.reply_translation = Some(ReplyTranslation {
+                text,
+                english,
+                visible: true,
+            });
+            self.set_reply_language(english);
+            return;
+        }
+        if !self.cfg.text.ready() {
+            self.page(Page::Model);
+            self.note(self.t("请配置文本模型", "Configure a text model"));
+            return;
+        }
+        turn.translating = true;
+        let original = turn.text.clone();
+        let endpoint = self.cfg.text.clone();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let text = ai::translate_reply(&endpoint, &original, english, &AtomicBool::new(false))
+                .unwrap_or_default();
+            enqueue(
+                &tx,
+                json!({"kind":"reply_translation", "sid":sid, "id":id, "original":original, "english":english, "text":text}),
+            );
+        });
+    }
+
     pub fn translate(&mut self, id: u64) {
         let Some(line) = self.book.edit().segments.iter_mut().find(|l| l.id == id) else {
             return;
@@ -1289,6 +1347,38 @@ impl Desk {
                     self.mark()
                 }
             }
+            "reply_translation" => {
+                let Some(i) = index else { return };
+                let id = s(&v, "id");
+                let english = v["english"] == true;
+                let current =
+                    self.book.current_id == sid && self.shown().is_some_and(|t| t.id == id);
+                let Some(turn) = self.book.sessions[i].turns.iter_mut().find(|t| {
+                    t.id == id && t.translating && t.status == "done" && t.text == v["original"]
+                }) else {
+                    return;
+                };
+                turn.translating = false;
+                if text.trim().is_empty() || repeats_source(&turn.text, &text) {
+                    if current {
+                        self.note(self.t(
+                            "翻译未完成，已保留原回答",
+                            "Translation failed. Original reply kept.",
+                        ));
+                    }
+                    return;
+                }
+                turn.reply_translation = Some(ReplyTranslation {
+                    text,
+                    english,
+                    visible: true,
+                });
+                // A delayed reply must not change the current meeting's preference.
+                if current && self.page.is_none() {
+                    self.set_reply_language(english);
+                }
+                self.mark();
+            }
             "translation" => {
                 if let Some(i) = index {
                     if let Some(line) = self.book.sessions[i]
@@ -1297,9 +1387,9 @@ impl Desk {
                         .find(|l| l.id == n(&v, "id") && l.text == s(&v, "original"))
                     {
                         line.translating = false;
-                        if text.is_empty() {
-                            self.note("翻译失败 · Translation failed")
-                        } else {
+                        if text.trim().is_empty() {
+                            self.note(self.t("翻译失败，请重试", "Translation failed. Try again."))
+                        } else if !repeats_source(&line.text, &text) {
                             line.translation = text;
                             self.mark()
                         }
@@ -1880,6 +1970,74 @@ mod tests {
         d.event(late);
         assert!(d.book.active().segments.is_empty());
         assert!(d.inputs[1].active());
+    }
+    #[test]
+    fn echoed_translations_are_hidden_and_an_old_line_can_be_retranslated() {
+        let mut d = fixture();
+        let sid = d.book.current_id.clone();
+        let segment = &mut d.book.edit().segments[0];
+        segment.text = "你好，你好。".into();
+        segment.translation = " 你好, 你好!".into();
+        assert_eq!(segment.translated(), None);
+        assert!(!d.book.active().export().contains("你好, 你好!"));
+        for result in ["你好，你好。", "Hello, hello!", "你好你好"] {
+            d.event(json!({"kind":"translation", "sid":sid, "id":1, "original":"你好，你好。", "text":result}));
+        }
+        assert_eq!(
+            d.book.active().segments[0].translated(),
+            Some("Hello, hello!")
+        );
+        assert!(d.book.active().export().contains("Hello, hello!"));
+    }
+
+    #[test]
+    fn reply_language_switch_preserves_original_and_reuses_both_versions() {
+        let mut d = fixture();
+        let sid = d.book.current_id.clone();
+        let t = d.book.edit().turns.last_mut().unwrap();
+        t.text = "我们下午开会。".into();
+        let id = t.id.clone();
+        t.translating = true;
+        let n = d.book.active().turns.len();
+        d.event(
+            json!({"kind":"reply_translation","sid":sid,"id":id,"english":true,
+            "original":"我们下午开会。","text":"We meet this afternoon."}),
+        );
+        assert_eq!(
+            d.shown().unwrap().displayed_text(),
+            "We meet this afternoon."
+        );
+        assert!(d.cfg.english);
+        assert!(d.book.active().export().contains("We meet this afternoon."));
+        d.toggle_reply_language();
+        assert_eq!(d.shown().unwrap().displayed_text(), "我们下午开会。");
+        assert!(!d.cfg.english);
+        d.toggle_reply_language();
+        assert_eq!(
+            d.shown().unwrap().displayed_text(),
+            "We meet this afternoon."
+        );
+        assert_eq!(d.shown().unwrap().text, "我们下午开会。");
+        assert_eq!(d.book.active().turns.len(), n);
+        let stored = serde_json::to_vec(&d.book).unwrap();
+        let loaded = Book::parse(&stored).unwrap();
+        assert!(loaded.active().turns.last().unwrap().displayed_english());
+    }
+
+    #[test]
+    fn failed_reply_translation_keeps_original_and_preferences() {
+        let mut d = fixture();
+        let sid = d.book.current_id.clone();
+        let t = d.book.edit().turns.last_mut().unwrap();
+        t.text = "原文".into();
+        t.translating = true;
+        let id = t.id.clone();
+        d.event(json!({"kind":"reply_translation","sid":sid,"id":id,"english":true,"original":"原文","text":"原文"}));
+        assert!(!d.cfg.english);
+        let shown = d.shown().unwrap();
+        assert!(!shown.translating);
+        assert!(shown.reply_translation.is_none());
+        assert_eq!(shown.displayed_text(), "原文");
     }
     #[test]
     fn cancelled_deltas_and_out_of_order_translations_are_discarded() {

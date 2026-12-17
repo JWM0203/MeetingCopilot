@@ -74,6 +74,23 @@ pub fn answer_detailed(
     Ok((result, sources))
 }
 
+/// Translate the existing answer alone, without resubmitting a question,
+/// screenshot, meeting transcript or retrieved documents.
+pub fn translate_reply(
+    endpoint: &crate::data::Endpoint,
+    text: &str,
+    english: bool,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    complete(
+        endpoint,
+        prompts::translation(text, Some(english)),
+        Kind::Translation,
+        cancel,
+        |_| {},
+    )
+}
+
 pub fn memo(cfg: &Config, old: &str, q: &str, a: &str) -> Result<String, String> {
     let text = complete(
         &cfg.text,

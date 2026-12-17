@@ -1,4 +1,6 @@
 //! Both libraries dispatch Windows events through hidden windows on the UI thread.
+#[path = "desktop/popup.rs"]
+mod popup;
 use global_hotkey::{
     hotkey::{HotKey, Modifiers},
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
@@ -30,11 +32,12 @@ struct Inbox {
     hwnd: HWND,
     events: Vec<Signal>,
     right_pressed: bool,
+    menu: popup::Options,
+    open_menu: fn(popup::Options),
 }
 
 enum Signal {
-    Show,
-    Menu,
+    Action(&'static str),
     Hotkey(u32),
 }
 
@@ -46,7 +49,7 @@ thread_local! {
 }
 
 fn deliver(signal: Signal) {
-    let restore = matches!(signal, Signal::Show | Signal::Menu);
+    let restore = matches!(signal, Signal::Action("show" | "settings" | "audio"));
     let hwnd = INBOX.with_borrow_mut(|slot| {
         let inbox = slot.as_mut()?;
         inbox.events.push(signal);
@@ -67,17 +70,25 @@ fn deliver(signal: Signal) {
 
 fn tray_click(button: MouseButton, state: MouseButtonState) {
     match button {
-        MouseButton::Left if state == MouseButtonState::Up => deliver(Signal::Show),
+        MouseButton::Left if state == MouseButtonState::Up => {
+            popup::close();
+            deliver(Signal::Action("show"));
+        }
         MouseButton::Right => {
             // Windows may dismiss the overflow flyout before we see Up.
             // Also accept an Up on its own, but never reopen a menu on release.
             let down = state == MouseButtonState::Down;
-            let paired_release = INBOX.with_borrow_mut(|slot| {
-                slot.as_mut()
-                    .is_some_and(|inbox| std::mem::replace(&mut inbox.right_pressed, down) && !down)
+            let request = INBOX.with_borrow_mut(|slot| {
+                let inbox = slot.as_mut()?;
+                let paired = std::mem::replace(&mut inbox.right_pressed, down) && !down;
+                (!paired).then_some((inbox.open_menu, inbox.menu, inbox.hwnd))
             });
-            if !paired_release {
-                deliver(Signal::Menu);
+            if let Some((open, mut options, hwnd)) = request {
+                options.hidden |= unsafe { IsIconic(hwnd) != 0 };
+                // A protection toggle may have happened since the last egui
+                // update. Never open an unprotected menu on an unknown readback.
+                options.protected |= crate::platform::protected(hwnd as isize) != Some(false);
+                open(options);
             }
         }
         _ => {}
@@ -99,8 +110,8 @@ fn tray_event(event: TrayIconEvent) {
 }
 
 // tray-icon 0.21's private WM_USER_TRAYICON. Its Windows handler drops the
-// entire click if Explorer cannot supply the icon bounds. Our in-window menu
-// needs no coordinates. Always run the library first, and only recover a
+// entire click if Explorer cannot supply the icon bounds. We use the cursor
+// instead. Always run the library first, and only recover a
 // missed click on this tray icon's own hidden HWND.
 const WM_TRAY_CALLBACK: u32 = 6002;
 
@@ -150,7 +161,7 @@ fn tray_icon() -> Result<TrayIcon, Box<dyn std::error::Error>> {
         .into_rgba8();
     let (width, height) = image.dimensions();
     let icon = Icon::from_rgba(image.into_raw(), width, height)?;
-    // No shell tooltip or menu. Right click opens the main window's own menu.
+    // No shell tooltip or system popup. The protected popup handles right click.
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
         .with_menu_on_left_click(false)
@@ -225,6 +236,13 @@ impl Desktop {
             hwnd: hwnd as HWND,
             events: Vec::new(),
             right_pressed: false,
+            menu: popup::Options {
+                en: false,
+                light: false,
+                protected: true,
+                hidden: false,
+            },
+            open_menu: popup::open,
         }));
         Self {
             warning: warnings.join("\n"),
@@ -242,6 +260,22 @@ impl Desktop {
         self.tray.as_ref().and_then(TrayIcon::rect).is_some()
     }
 
+    pub fn set_tray_state(&mut self, en: bool, light: bool, protected: bool, hidden: bool) {
+        let options = popup::Options {
+            en,
+            light,
+            protected,
+            hidden,
+        };
+        let changed = INBOX.with_borrow_mut(|slot| {
+            slot.as_mut()
+                .is_some_and(|inbox| std::mem::replace(&mut inbox.menu, options) != options)
+        });
+        if changed {
+            popup::close();
+        }
+    }
+
     pub fn poll(&mut self) -> Vec<String> {
         let signals = INBOX.with_borrow_mut(|slot| {
             slot.as_mut()
@@ -251,8 +285,7 @@ impl Desktop {
         signals
             .into_iter()
             .filter_map(|signal| match signal {
-                Signal::Show => Some("show"),
-                Signal::Menu => Some("tray"),
+                Signal::Action(action) => Some(action),
                 Signal::Hotkey(id) => self
                     .bindings
                     .iter()
@@ -266,6 +299,7 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        popup::close();
         INBOX.take();
         if let Some(manager) = self.manager.as_ref() {
             for (key, _) in &self.bindings {
@@ -293,7 +327,7 @@ mod tests {
         assert!(parse_shortcut("Shift+F9").is_some());
     }
 
-    fn hidden_window() -> HWND {
+    pub(super) fn hidden_window() -> HWND {
         use std::ptr::{null, null_mut};
         let hwnd = unsafe {
             CreateWindowExW(
@@ -315,11 +349,18 @@ mod tests {
         hwnd
     }
 
-    fn test_desktop(hwnd: HWND) -> Desktop {
+    pub(super) fn test_desktop(hwnd: HWND) -> Desktop {
         INBOX.replace(Some(Inbox {
             hwnd,
             events: Vec::new(),
             right_pressed: false,
+            menu: popup::Options {
+                en: false,
+                light: false,
+                protected: true,
+                hidden: false,
+            },
+            open_menu: |_| deliver(Signal::Action("test-open")),
         }));
         Desktop {
             warning: String::new(),
@@ -335,8 +376,8 @@ mod tests {
         let key = parse_shortcut("Ctrl+B").unwrap();
         let mut desktop = test_desktop(hwnd);
         desktop.bindings.push((key, "toggle"));
-        deliver(Signal::Show);
-        deliver(Signal::Menu);
+        deliver(Signal::Action("show"));
+        deliver(Signal::Action("audio"));
         deliver(Signal::Hotkey(key.id()));
         deliver(Signal::Hotkey(key.id() + 1));
         unsafe {
@@ -349,7 +390,7 @@ mod tests {
             assert_eq!(IsWindowVisible(hwnd), 0);
         }
         assert!(desktop.can_hide());
-        assert_eq!(desktop.poll(), ["show", "tray", "toggle"]);
+        assert_eq!(desktop.poll(), ["show", "audio", "toggle"]);
         assert!(desktop.poll().is_empty());
         desktop.bindings.clear();
         assert!(!desktop.can_hide());
@@ -403,7 +444,7 @@ mod tests {
         };
         for (down, up) in [(1, 1), (1, 0), (0, 1), (0, 0)] {
             click(down, WM_RBUTTONDOWN);
-            assert_eq!(desktop.poll(), ["tray"]);
+            assert_eq!(desktop.poll(), ["test-open"]);
             click(up, WM_RBUTTONUP);
             assert!(desktop.poll().is_empty());
         }
@@ -413,7 +454,7 @@ mod tests {
         click(0, WM_LBUTTONUP);
         click(0, WM_MOUSEMOVE);
         click(0, WM_MBUTTONUP);
-        assert_eq!(desktop.poll(), ["tray", "tray", "show"]);
+        assert_eq!(desktop.poll(), ["test-open", "test-open", "show"]);
         unsafe {
             let mut msg = std::mem::zeroed();
             assert_ne!(

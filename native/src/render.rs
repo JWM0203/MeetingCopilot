@@ -26,13 +26,13 @@ impl eframe::App for Desk {
             self.record = Some(rec)
         }
         let last_menu = self.menu;
-        self.keys(ctx);
         let light = if self.view().system_theme {
             ctx.system_theme()
                 .map_or(self.view().light, |v| v == egui::Theme::Light)
         } else {
             self.view().light
         };
+        self.keys(ctx, light);
         let blur = self.view().frost && self.view().alpha < 100;
         if !self.demo && self.glass != Some(blur) {
             platform::glass(self.hwnd, blur);
@@ -66,17 +66,28 @@ impl eframe::App for Desk {
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 let bounds = ui.max_rect();
+                const RADIUS: u8 = 12;
                 if self.demo {
                     showcase::backdrop(ui, bounds, blur)
+                } else {
+                    let px = |v: f32| (v * ctx.pixels_per_point()).round() as i32;
+                    let outline = (px(bounds.width()), px(bounds.height()), px(RADIUS as f32));
+                    if self.outline != Some(outline)
+                        && !self.hidden
+                        && platform::clip_corners(self.hwnd, outline.0, outline.1, outline.2)
+                    {
+                        self.outline = Some(outline);
+                        self.protected = platform::protected(self.hwnd);
+                    }
                 }
                 ui.painter().rect_filled(
                     bounds,
-                    12,
+                    RADIUS,
                     alpha(p.base, (a as f32 * 2.55).round() as u8),
                 );
                 ui.painter().rect_stroke(
                     bounds.shrink(0.5),
-                    12,
+                    RADIUS,
                     Stroke::new(1., p.line),
                     egui::StrokeKind::Inside,
                 );
@@ -178,9 +189,6 @@ impl eframe::App for Desk {
                         .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
                     if resp.drag_started() {
                         ctx.send_viewport_cmd(Cmd::BeginResize(egui::ResizeDirection::SouthEast))
-                    }
-                    for d in [4., 8.] {
-                        line(ui, w - d - 3., h - 3., w - 3., h - d - 3., p.line)
                     }
                 }
             });
@@ -294,7 +302,9 @@ impl Desk {
             }
             self.queue_tray_hint(self.desktop.as_ref().is_some_and(|d| d.tray_available()));
         }
-        if self.requested_protection && !self.demo {
+        // Keep winit processing menu events and graceful shutdown while
+        // hidden, including when capture protection is off.
+        if !self.demo {
             if !platform::cloak(self.hwnd, hidden) {
                 self.note(self.t(
                     "无法切换窗口显示状态。",
@@ -312,16 +322,24 @@ impl Desk {
             ctx.send_viewport_cmd(Cmd::Focus)
         }
     }
-    fn keys(&mut self, ctx: &egui::Context) {
-        let actions = self.desktop.as_mut().map(|d| d.poll()).unwrap_or_default();
+    fn keys(&mut self, ctx: &egui::Context, light: bool) {
+        let protected = self.requested_protection || self.protected != Some(false);
+        let actions = self
+            .desktop
+            .as_mut()
+            .map(|d| {
+                d.set_tray_state(self.cfg.ui_en, light, protected, self.hidden);
+                d.poll()
+            })
+            .unwrap_or_default();
         for action in actions {
             match action.as_str() {
                 "toggle" => self.hide(ctx, !self.hidden),
                 "show" => self.hide(ctx, false),
                 "hide" => self.hide(ctx, true),
-                "tray" => {
+                "audio" => {
                     self.hide(ctx, false);
-                    self.menu = Some(Menu::Tray)
+                    self.page(Page::Audio);
                 }
                 "shot" => self.shot(),
                 "capture" => self.toggle_transcription(),
@@ -501,14 +519,20 @@ impl Desk {
             p.text,
         );
         x -= btn;
-        if icon(
+        let focus_rect = Rect::from_center_size(pos2(x + btn / 2., y), vec2(btn.min(32.), 32.));
+        let focus = ui
+            .interact(focus_rect, ui.id().with("focus"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if focus.hovered() || focus.has_focus() {
+            ui.painter().rect_filled(focus_rect, 7, alpha(p.fg, 11));
+        }
+        focus_icon(
             ui,
-            "focus",
-            r(x, y - 16., btn, 32.),
-            if self.focus { "\u{e73f}" } else { "\u{e740}" },
-            p,
+            focus_rect.center(),
             self.focus,
-        ) {
+            if focus.hovered() { p.fg } else { p.text },
+        );
+        if focus.clicked() {
             self.focus = !self.focus
         }
         x -= 9.;
@@ -681,7 +705,7 @@ impl Desk {
                 .active()
                 .segments
                 .last()
-                .filter(|s| s.translation.is_empty())
+                .filter(|s| s.translated().is_none())
                 .map(|l| l.id)
             {
                 self.translate(id)
@@ -795,9 +819,9 @@ impl Desk {
                     );
                     job.wrap.max_width = w - 2. * pad - 4.;
                     let gal = ui.painter().layout_job(job);
-                    let trans = (!entry.translation.is_empty()).then(|| {
+                    let trans = entry.translated().map(|translation| {
                         ui.painter().layout(
-                            entry.translation.clone(),
+                            translation.to_owned(),
                             font(13.),
                             p.dim,
                             w - 2. * pad - 4.,
@@ -877,7 +901,7 @@ impl Desk {
                             },
                             p.dim,
                             p,
-                            !entry.translation.is_empty(),
+                            trans.is_some(),
                         ) {
                             translate = Some(entry.id)
                         }
@@ -1075,7 +1099,7 @@ impl Desk {
             }
         }
     }
-    fn shown(&self) -> Option<&Turn> {
+    pub(crate) fn shown(&self) -> Option<&Turn> {
         let turns = &self.book.active().turns;
         turns.get(self.cursor.unwrap_or(turns.len().saturating_sub(1)))
     }
@@ -1108,11 +1132,12 @@ impl Desk {
         );
         let hy = y + off / 2.;
         if self.focus {
+            focus_icon(ui, pos2(x + 8., hy), true, p.dim);
             if button(
                 ui,
                 "back",
                 r(x - 5., hy - 15., 105., 30.),
-                self.t("‹  显示转写", "‹  Transcript"),
+                self.t("     显示转写", "     Transcript"),
                 font(13.),
                 p.dim,
                 p,
@@ -1243,7 +1268,7 @@ impl Desk {
                     19.5
                 } * self.view().scale as f32
                     / 100.;
-                let (lead, body) = split_answer(&turn.text);
+                let (lead, body) = split_answer(turn.displayed_text());
                 if !lead.is_empty() {
                     let mut job = egui::text::LayoutJob::default();
                     let mark = if self.demo {
@@ -1319,36 +1344,42 @@ impl Desk {
                         for (label, f, action) in [
                             ("\u{e8c8}", glyph(15.), 0),
                             ("\u{e72c}", glyph(15.), 1),
-                            (if self.cfg.english { "中" } else { "EN" }, font(13.), 2),
+                            (
+                                if turn.displayed_english() {
+                                    self.t("中", "ZH")
+                                } else {
+                                    "EN"
+                                },
+                                font(13.),
+                                2,
+                            ),
                             ("Aa", font(16.), 3),
                         ] {
                             let (rect, _) = ui.allocate_exact_size(vec2(30., 28.), Sense::hover());
+                            if action == 2 {
+                                if turn.translating {
+                                    egui::Spinner::new()
+                                        .size(14.)
+                                        .color(p.accent)
+                                        .paint_at(ui, rect);
+                                    continue;
+                                }
+                                if turn.status != "done" || turn.text.trim().is_empty() {
+                                    continue;
+                                }
+                            }
                             if button(ui, label, rect, label, f, p.dim, p, false) {
                                 match action {
                                     0 => {
                                         ui.ctx().copy_text(if self.view().brief {
                                             lead.to_owned()
                                         } else {
-                                            turn.text.clone()
+                                            turn.displayed_text().to_owned()
                                         });
                                         self.note(self.t("已复制回答", "Copied"))
                                     }
                                     1 => self.retry(),
-                                    2 => {
-                                        let mut c = self.cfg.clone();
-                                        c.english = !c.english;
-                                        self.save_cfg(c);
-                                        if self.demo {
-                                            self.retry()
-                                        } else {
-                                            self.note(
-                                                self.t(
-                                                    "下次回答生效",
-                                                    "Applies to the next answer",
-                                                ),
-                                            )
-                                        }
-                                    }
+                                    2 => self.toggle_reply_language(),
                                     _ => self.toggle(Menu::Size),
                                 }
                             }

@@ -22,7 +22,7 @@ fn opener_id(ui: &Ui, menu: Menu) -> Id {
         Menu::Add => "add",
         Menu::Sessions => "session",
         Menu::History => "history",
-        Menu::Tray | Menu::More => "more",
+        Menu::More => "more",
         Menu::Opacity => "opacity",
         // The answer scroll area and its horizontal toolbar each add a child Ui.
         Menu::Size => {
@@ -222,7 +222,6 @@ impl Desk {
                     },
                 52.,
             ),
-            Menu::Tray => pos2(ui.max_rect().right() - 239., 46.),
             Menu::History => pos2(ui.max_rect().right() - 340., 100.),
             _ => pos2(
                 (ui.max_rect().right() * 0.4).max(128.),
@@ -350,24 +349,6 @@ impl Desk {
             resp.clicked()
         };
         match item {
-            Menu::Tray => {
-                title(ui, p, "MeetingCopilot");
-                if action(ui, t("设置", "Settings"), "Ctrl ,") {
-                    self.page(Page::Look);
-                }
-                if action(ui, t("音频与转写", "Audio & speech"), "") {
-                    self.page(Page::Audio);
-                }
-                if action(ui, t("隐藏窗口", "Hide window"), "H") {
-                    self.hide(&ctx, true);
-                    dismiss = true;
-                }
-                ui.separator();
-                if action(ui, t("退出", "Quit"), "") {
-                    self.quit(&ctx);
-                    dismiss = true;
-                }
-            }
             Menu::Opacity => {
                 self.quick_appearance(ui, p, en);
             }

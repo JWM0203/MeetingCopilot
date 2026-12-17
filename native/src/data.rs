@@ -168,6 +168,23 @@ pub struct Segment {
     #[serde(skip)]
     pub translating: bool,
 }
+
+/// Old profiles may have a verbatim copy as the translation. Keep the
+/// stored source untouched and treat punctuation-only changes as echoes.
+pub fn repeats_source(source: &str, candidate: &str) -> bool {
+    fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars()
+            .filter(|ch| ch.is_alphanumeric())
+            .map(|ch| ch.to_ascii_lowercase())
+    }
+    letters(source).eq(letters(candidate))
+}
+impl Segment {
+    pub fn translated(&self) -> Option<&str> {
+        let text = self.translation.trim();
+        (!text.is_empty() && !repeats_source(&self.text, text)).then_some(text)
+    }
+}
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SourceRef {
@@ -200,6 +217,45 @@ pub struct Turn {
     pub sources: Vec<String>,
     #[serde(rename = "sourceDetails", skip_serializing_if = "Vec::is_empty")]
     pub source_details: Vec<SourceRef>,
+    #[serde(rename = "replyTranslation", skip_serializing_if = "Option::is_none")]
+    pub reply_translation: Option<ReplyTranslation>,
+    #[serde(skip)]
+    pub translating: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ReplyTranslation {
+    pub text: String,
+    pub english: bool,
+    pub visible: bool,
+}
+
+impl Turn {
+    pub fn displayed_text(&self) -> &str {
+        self.reply_translation
+            .as_ref()
+            .filter(|v| v.visible)
+            .map_or(&self.text, |v| &v.text)
+    }
+
+    pub fn displayed_english(&self) -> bool {
+        if let Some(v) = &self.reply_translation {
+            return v.english == v.visible;
+        }
+        // Legacy replies don't record their language. Count words rather
+        // than letters so an English product name cannot outweigh Chinese.
+        let han = self
+            .text
+            .chars()
+            .filter(|ch| matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'))
+            .count();
+        let words = self
+            .text
+            .split(|ch: char| !ch.is_ascii_alphabetic())
+            .filter(|word| !word.is_empty())
+            .count();
+        words > han
+    }
 }
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -292,14 +348,14 @@ impl Session {
                 if line.me { "Me" } else { "Them" },
                 line.text
             ));
-            if !line.translation.is_empty() {
-                text.push_str(&line.translation);
+            if let Some(translation) = line.translated() {
+                text.push_str(translation);
                 text.push('\n')
             }
         }
         text.push_str("\nAnswers\n-------\n");
         for t in &self.turns {
-            text.push_str(&format!("\nQ: {}\nA: {}\n", t.label, t.text));
+            text.push_str(&format!("\nQ: {}\nA: {}\n", t.label, t.displayed_text()));
             if t.status != "done" {
                 text.push_str(&format!("[{}]\n", t.status))
             }

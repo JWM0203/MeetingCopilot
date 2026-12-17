@@ -140,6 +140,26 @@ pub fn crypt(bytes: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
     }
 }
 
+/// Clip the compositor's acrylic and the client to the same rounded outline.
+/// The window takes ownership of the region only when SetWindowRgn succeeds.
+pub fn clip_corners(hwnd: isize, width: i32, height: i32, radius: i32) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+    if hwnd == 0 || width < radius * 2 || height < radius * 2 {
+        return false;
+    }
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+        if region.is_null() {
+            return false;
+        }
+        if SetWindowRgn(hwnd as HWND, region, 1) == 0 {
+            DeleteObject(region);
+            return false;
+        }
+    }
+    true
+}
+
 /// Ask DWM for Desktop Acrylic where available. Older versions keep normal alpha.
 pub fn glass(hwnd: isize, enabled: bool) {
     use windows_sys::Win32::Graphics::Dwm::*;

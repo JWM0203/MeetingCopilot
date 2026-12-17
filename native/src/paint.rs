@@ -161,6 +161,32 @@ pub fn line(ui: &Ui, x: f32, y: f32, x1: f32, y1: f32, c: Color32) {
     ui.painter()
         .line_segment([pos2(x, y), pos2(x1, y1)], Stroke::new(1., c));
 }
+/// The prototype uses a 24-unit SVG viewBox rendered at 18 points.
+pub fn focus_icon(ui: &Ui, center: Pos2, panel: bool, color: Color32) {
+    let scale = 18. / 24.;
+    let pen = Stroke::new(1.65 * scale, color);
+    let at = |x: f32, y: f32| center + vec2(x - 12., y - 12.) * scale;
+    if panel {
+        ui.painter().rect_stroke(
+            Rect::from_min_max(at(3., 4.), at(21., 20.)),
+            2,
+            pen,
+            egui::StrokeKind::Middle,
+        );
+        ui.painter().line_segment([at(9., 4.), at(9., 20.)], pen);
+    } else {
+        for x in [-1., 1.] {
+            for y in [-1., 1.] {
+                let corner = center + vec2(8. * x, 8. * y) * scale;
+                ui.painter()
+                    .line_segment([corner, corner - vec2(5. * x * scale, 0.)], pen);
+                ui.painter()
+                    .line_segment([corner, corner - vec2(0., 5. * y * scale)], pen);
+            }
+        }
+    }
+}
+
 pub fn wave(ui: &Ui, at: Pos2, count: usize, v: f32, c: Color32) {
     for i in 0..count {
         let h = if count == 5 {

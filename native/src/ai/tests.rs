@@ -611,3 +611,55 @@ fn ranking_deduplicates_and_clips_in_utf16() {
     assert!((3599..=3600).contains(&prompts::units(&text)));
     assert!(chunks("  \n\n").is_empty());
 }
+
+#[test]
+fn transcript_translation_uses_the_current_sentence_not_ui_or_answer_language() {
+    for english in [true, false] {
+        let cfg = Config {
+            english,
+            ui_en: !english,
+            ..Config::default()
+        };
+        for (text, direction) in [
+            ("你好，你好。", "口语化的英文"),
+            ("謝謝你。", "口语化的英文"),
+            ("Can you hear me?", "口语化的简体中文"),
+            ("明日の予定です。", "口语化的简体中文"),
+            ("我们下午开 API 评审会。", "主要语言"),
+            ("How do you say 你好?", "主要语言"),
+        ] {
+            let m = prompts::messages(&cfg, &sample(), "translate", text, None, "private");
+            assert_eq!(m.len(), 2);
+            assert!(m[0]["content"].as_str().unwrap().contains(direction));
+            assert_eq!(m[1]["content"], text);
+            assert!(!json!(m).to_string().contains("private"));
+        }
+    }
+}
+
+#[test]
+fn answer_translation_sends_only_the_answer_in_the_requested_direction() {
+    for (english, text, expected) in [(true, "你好。", "Hello."), (false, "Hello.", "你好。")]
+    {
+        let (endpoint, req) = mock(
+            200,
+            "application/json",
+            json!({"choices":[{"message":{"content":expected}}]}).to_string(),
+        );
+        let response = translate_reply(&endpoint, text, english, &AtomicBool::new(false)).unwrap();
+        assert_eq!(response, expected);
+        let (_, body) = req.join().unwrap();
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["messages"][1]["content"], text);
+        let direction = if english {
+            "口语化的英文"
+        } else {
+            "口语化的简体中文"
+        };
+        assert!(body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(direction));
+    }
+}

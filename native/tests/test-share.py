@@ -100,8 +100,9 @@ wcdef.lpszClassName = class_name
 wcdef.hbrBackground = brush
 gui.RegisterClass(wcdef)
 PAD = 64
-STEP = 28 if opt.live else 38 if opt.appearance else 50
+STEP = (26 if opt.appearance else 28) if opt.live else (38 if opt.appearance else 50)
 MARKER_W = 24 if opt.live else 36
+TRAY_MENU = "MeetingCopilot.TrayMenu"
 
 
 def mark_x(index):
@@ -224,10 +225,10 @@ def fixture(folder, on):
             gui.SetWindowText(hwnd, class_name)
             assert gui.GetWindowText(hwnd) == class_name
 
-        def protection():
-            assert owned(hwnd, p.pid), "Test window closed"
+        def protection(target=hwnd):
+            assert owned(target, p.pid), "Test window closed"
             affinity = c.c_ulong()
-            assert user.GetWindowDisplayAffinity(c.c_void_p(hwnd), c.byref(affinity))
+            assert user.GetWindowDisplayAffinity(c.c_void_p(target), c.byref(affinity))
             assert affinity.value in (0, 17), ("Unexpected affinity", affinity.value)
             return affinity.value == 17
 
@@ -272,9 +273,39 @@ def fixture(folder, on):
         assert color == api.RGB(*reversed(blue)), "Missing test backing"
         assert gui.WindowFromPoint((x + PAD + 100, y + PAD + 100)) == hwnd
 
+        popup = None
+
+        def find_owned(window_class, *, visible=False):
+            found = []
+
+            def collect(handle, _):
+                if (
+                    owned(handle, p.pid)
+                    and gui.GetClassName(handle) == window_class
+                    and (not visible or gui.IsWindowVisible(handle))
+                ):
+                    found.append(handle)
+
+            gui.EnumWindows(collect, None)
+            assert len(found) <= 1, ("Duplicate test window", window_class)
+            return found[0] if found else None
+
+        def popup_bounds():
+            # Only the exact, protected HWND opened by this callback may be
+            # above the fixture. Its entire rectangle stays in the measured crop.
+            assert popup and on and protection(popup), "Unprotected tray popup"
+            assert gui.IsWindowVisible(popup) and gui.GetClassName(popup) == TRAY_MENU
+            left, top, right, bottom = gui.GetWindowRect(popup)
+            assert x + 10 <= left < right <= x + w - 10, "Tray popup escaped test backing"
+            assert y + PAD - 8 <= top < bottom <= y + h - 10, "Tray popup escaped test backing"
+            assert gui.WindowFromPoint(((left + right) // 2, (top + bottom) // 2)) == popup
+            return [left - x, top - y, right - x, bottom - y]
+
         def guard(retry=True):
             assert owned(hwnd, p.pid) and gui.IsWindowVisible(patch), "Missing fixture"
             assert gui.GetWindowRect(patch) == (x, y, x + w, y + h)
+            if popup:
+                popup_bounds()
             # Do not read any foreign titles or pixels. Abort on overlap and
             # keep all unverified recordings in the disposable folder.
             above = user.GetWindow(c.c_void_p(patch), wc.GW_HWNDPREV)
@@ -282,7 +313,7 @@ def fixture(folder, on):
             while above:
                 assert above not in seen, "Fixture Z order changed during check"
                 seen.add(above)
-                if gui.IsWindowVisible(above) and above != hwnd:
+                if gui.IsWindowVisible(above) and above not in (hwnd, popup):
                     left, top, right, bottom = gui.GetWindowRect(above)
                     if max(left, x) < min(right, x + w) and max(top, y) < min(bottom, y + h):
                         cloaked = c.c_ulong()
@@ -303,6 +334,8 @@ def fixture(folder, on):
                             (left, top, right, bottom), win32process.GetWindowThreadProcessId(above)[1],
                         )
                 above = user.GetWindow(c.c_void_p(above), wc.GW_HWNDPREV)
+            if popup:
+                assert popup in seen, "Tray popup moved behind the test backing"
 
         def mark(i):
             global marker_position
@@ -311,7 +344,7 @@ def fixture(folder, on):
             gui.UpdateWindow(patch)
 
         def stage(i, action, a, b):
-            nonlocal on
+            nonlocal on, popup
             if action == "guard":
                 guard()
                 if on or gui.IsWindowVisible(hwnd):
@@ -332,14 +365,53 @@ def fixture(folder, on):
                     idle(0.12)
                     assert protection()
             if action == "tray":
-                icons = []
-                def find_icon(h, _):
-                    if owned(h, p.pid) and gui.GetClassName(h) == "tray_icon_app":
-                        icons.append(h)
-                gui.EnumWindows(find_icon, None)
-                assert len(icons) == 1
-                for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
-                    gui.PostMessage(icons[0], 6002, 0, event)
+                assert opt.live and on and protection()
+                assert not popup and not find_owned(TRAY_MENU, visible=True)
+                icon = find_owned("tray_icon_app")
+                assert icon, "Missing tray callback window"
+                # tray-icon obtains the click position via GetCursorPos. Only
+                # move after the tray stage marker has reached the compositor.
+                assert c.windll.dwmapi.DwmFlush() == 0
+                idle(0.12)
+                cursor = gui.ClientToScreen(hwnd, (round(a * cw / 940), round(b * ch / 560)))
+                with pointer(hwnd, p.pid, cursor):
+                    for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
+                        assert owned(icon, p.pid) and gui.GetClassName(icon) == "tray_icon_app"
+                        gui.PostMessage(icon, 6002, 0, event)
+                    deadline = time.monotonic() + 2
+                    while not (popup := find_owned(TRAY_MENU, visible=True)):
+                        assert time.monotonic() < deadline, "Missing standalone tray popup"
+                        idle(0.02)
+                    assert api.GetCursorPos() == cursor, "Pointer moved during tray callback"
+                    bounds = popup_bounds()
+                left, top, right, bottom = bounds
+                origin = [cursor[0] - x, cursor[1] - y]
+                scale = user.GetDpiForWindow(c.c_void_p(popup)) / 96
+                assert scale > 0
+                assert abs(right - left - 216 * scale) <= 3, ("Unexpected tray width", bounds)
+                assert abs(bottom - top - 188 * scale) <= 3, ("Unexpected tray height", bounds)
+                assert abs(right - origin[0]) <= 3 and abs(bottom + 6 * scale - origin[1]) <= 3, (
+                    "Tray popup not anchored at callback cursor",
+                    bounds,
+                    origin,
+                )
+                guard()
+                return {"origin": origin, "bounds": bounds, "affinity": 17}
+            elif action == "tray-hover":
+                assert popup and protection(popup)
+                _, _, width, height = gui.GetClientRect(popup)
+                point = (width // 2, round(height * 72 / 188))  # Settings row
+                assert gui.WindowFromPoint(gui.ClientToScreen(popup, point)) == popup
+                gui.PostMessage(popup, wc.WM_MOUSEMOVE, 0, api.MAKELONG(*point))
+            elif action == "tray-escape":
+                assert popup and protection(popup)
+                gui.PostMessage(popup, wc.WM_KEYDOWN, wc.VK_ESCAPE, 1)
+                deadline = time.monotonic() + 2
+                while find_owned(TRAY_MENU, visible=True):
+                    assert time.monotonic() < deadline, "Tray popup ignored Escape"
+                    idle(0.02)
+                popup = None
+                assert on and protection()
             elif action == "key":
                 gui.PostMessage(hwnd, wc.WM_KEYDOWN, a, 1)
                 gui.PostMessage(hwnd, wc.WM_KEYUP, a, 0xC0000001)
@@ -502,16 +574,16 @@ def frame(tab):
     return cv2.imdecode(np.frombuffer(base64.b64decode(data), dtype=np.uint8), cv2.IMREAD_COLOR)
 
 
-def decode(path, drag_origin):
+def decode(path, drag_origin, tray_origin=None):
     cap = cv2.VideoCapture(str(path))
     try:
-        return inspect_frames(cap, path, drag_origin)
+        return inspect_frames(cap, path, drag_origin, tray_origin)
     finally:
         # Windows keeps a failed replay locked until the decoder releases it.
         cap.release()
 
 
-def inspect_frames(cap, path, drag_origin):
+def inspect_frames(cap, path, drag_origin, tray_origin=None):
     assert cap.isOpened(), path
     counts = []
     seen = set()
@@ -542,18 +614,23 @@ def inspect_frames(cap, path, drag_origin):
                 phase = phases[i]
                 phase["frames"] += 1
                 # Both capture backends can include a software cursor even
-                # with cursor=never. Report it only at the six known drag
-                # positions, including one frame before the marker catches
-                # up. Do not mask a region, tooltip or unrelated small change.
+                # with cursor=never. Only accept the six known drag positions
+                # (including one frame before the marker catches up) or the
+                # single tray anchor while invoking the callback. Do not mask
+                # a region, tooltip or unrelated small change.
                 changed = counts[-1]
-                if (opt.live and stages[i][0] in ("settings", "settings-drag")
-                        and 100 <= changed <= 225):
+                tray = stages[i][0] == "tray-menu"
+                if (
+                    opt.live
+                    and (tray or stages[i][0] in ("settings", "settings-drag"))
+                    and 100 <= changed <= 225
+                ):
                     panel = img[PAD - 8 : -10, 10:-10]
                     delta = cv2.bitwise_not(cv2.inRange(panel, (161, 114, 0), (233, 186, 61)))
                     x, y, width, height = cv2.boundingRect(delta)
                     x += 10
                     y += PAD - 8
-                    origin, top = drag_origin
+                    origin, top = tray_origin if tray else drag_origin
                     # Compare the entire observed 12 x 22 arrow outline
                     # within one YUV 4:2:0 chroma sample at either edge.
                     on_path = any(
@@ -561,7 +638,7 @@ def inspect_frames(cap, path, drag_origin):
                         and abs(x + width - (origin + step * 6 + 12)) <= 2
                         and abs(y - top - step * 3) <= 2
                         and abs(y + height - (top + step * 3 + 22)) <= 2
-                        for step in range(6)
+                        for step in range(1 if tray else 6)
                     )
                     if on_path and 11 <= width <= 14 and 20 <= height <= 24:
                         phase["cursorFrames"] = phase.get("cursorFrames", 0) + 1
@@ -619,9 +696,9 @@ if opt.live:
     stages.extend([
         ("dismiss-list", "key", wc.VK_ESCAPE, 0),
         ("close-settings", "click", 415, 345),
-        ("tray-menu", "tray", 0, 0),
-        ("tray-hover", "hover", 755, 98),
-        ("dismiss-tray", "click", 415, 345),
+        ("tray-menu", "tray", 630, 285),
+        ("tray-hover", "tray-hover", 0, 0),
+        ("dismiss-tray", "tray-escape", 0, 0),
     ])
 if not opt.window:
     for n in (1, 2):
@@ -792,9 +869,11 @@ def test(pw, on, folder):
                 delta = stage(i, action, x, y)
                 if action == "drag":
                     result["dragPixels"], result["dragOrigin"] = delta
+                if action == "tray":
+                    result["trayPopup"] = delta
                 if action == "shield":
                     on = not on
-                idle(1.15 if action == "hover" else 0.75)
+                idle(1.15 if action in ("hover", "tray-hover") else 0.75)
                 assert stage(i, "guard", 0, 0) == on, ("Unexpected protection", name)
                 result["protection"][name] = on
                 if name in changes or action == "shield":
@@ -821,6 +900,8 @@ def test(pw, on, folder):
                     "settings",
                     "selection-hover",
                     "opacity",
+                    "tray-menu",
+                    "tray-hover",
                 ) or action in ("drag", "shield"):
                     cv2.imwrite(str(base) + "-" + name + ".png", img)
             if proc:
@@ -833,9 +914,14 @@ def test(pw, on, folder):
             tx.evaluate("stop()")
             rx.evaluate("stop()")
             stage(0, "guard", 0, 0)
-        result["receiverReplay"] = decode(base.with_suffix(".webm"), result.get("dragOrigin"))
+        tray_origin = result.get("trayPopup", {}).get("origin")
+        result["receiverReplay"] = decode(
+            base.with_suffix(".webm"), result.get("dragOrigin"), tray_origin
+        )
         if not opt.window:
-            result["desktopReplay"] = decode(base.with_suffix(".mp4"), result.get("dragOrigin"))
+            result["desktopReplay"] = decode(
+                base.with_suffix(".mp4"), result.get("dragOrigin"), tray_origin
+            )
         (opt.output / f"{prefix}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(result, flush=True)
         verify(result)

@@ -215,7 +215,7 @@ impl Recording {
                 19 => {
                     app.cfg.english = false;
                     app.cfg.alpha = 55;
-                    app.menu = Some(Menu::Tray);
+                    app.toggle_reply_language();
                     ctx.send_viewport_cmd(Cmd::InnerSize(vec2(940., 560.)));
                     self.wait = 5;
                 }
