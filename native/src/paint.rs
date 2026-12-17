@@ -7,15 +7,24 @@ pub fn fonts(ctx: &egui::Context) {
     for (name, file) in [
         ("Latin", "segoeui.ttf"),
         ("Zh", "msyh.ttc"),
-        ("Bold", "segoeuib.ttf"),
+        ("Bold", "seguisb.ttf"),
         ("BoldZh", "msyhbd.ttc"),
         ("Symbols", "segmdl2.ttf"),
         ("Jp", "meiryo.ttc"),
         ("Tw", "msjh.ttc"),
     ] {
+        // YaHei already covers the Chinese UI. Keep JhengHei as a fallback
+        // for installations without YaHei instead of copying both collections.
+        if name == "Tw" && set.font_data.contains_key("Zh") {
+            continue;
+        }
         if let Ok(data) = std::fs::read(dir.join(file)) {
-            set.font_data
-                .insert(name.to_string(), egui::FontData::from_owned(data).into());
+            let mut face = egui::FontData::from_owned(data);
+            // The second face in these Windows collections is the UI family.
+            if matches!(name, "Zh" | "BoldZh" | "Tw") {
+                face.index = 1;
+            }
+            set.font_data.insert(name.to_string(), face.into());
         }
     }
     let sys = set.families[&FontFamily::Proportional].clone();
@@ -83,16 +92,16 @@ impl Palette {
     pub fn new(light: bool) -> Self {
         let col = |a, b| rgb(if light { b } else { a });
         Self {
-            base: col(0x14181c, 0xffffff),
-            fg: col(0xf9fbfb, 0x131d22),
-            text: col(0xe8edf0, 0x223338),
+            base: col(0x14171b, 0xffffff),
+            fg: col(0xffffff, 0x0f191f),
+            text: col(0xf0f3f5, 0x16292d),
             dim: col(0xbcc7ce, 0x445456),
-            line: alpha(col(0xffffff, 0x102627), 33),
-            accent: col(0xa2efcc, 0x096747),
-            muted: alpha(col(0x0c211d, 0xaaffdf), 104),
+            line: alpha(col(0xffffff, 0x102627), if light { 45 } else { 6 }),
+            accent: col(0xa9fbd2, 0x096747),
+            muted: alpha(col(0x0d2828, 0xeffff7), 88),
             field: col(0x24292d, 0xf7f9f8),
-            pill: alpha(col(0xffffff, 0x152321), 21),
-            panel: col(0x1b1e22, 0xffffff),
+            pill: alpha(col(0xffffff, 0x152321), if light { 18 } else { 4 }),
+            panel: col(0x191b1e, 0xffffff),
             inverse: col(0x123728, 0xffffff),
         }
     }
@@ -132,8 +141,15 @@ pub fn button(
         .interact(rect, ui.id().with(id), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if on || res.hovered() || res.has_focus() {
-        ui.painter()
-            .rect_filled(rect, 6, if on { alpha(p.accent, 29) } else { p.pill });
+        ui.painter().rect_filled(
+            rect,
+            6,
+            if on {
+                alpha(p.accent, if p.panel.r() < 100 { 6 } else { 25 })
+            } else {
+                p.pill
+            },
+        );
     }
     centre(ui, rect, t, f, if on { p.accent } else { c });
     res.clicked()

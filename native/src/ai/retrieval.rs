@@ -1,5 +1,6 @@
 //! Local ranking and reference packing. Both rankers filter scope before top-k.
 use super::prompts::{clip, units, RAG_BUDGET};
+use crate::data::SourceRef;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -98,6 +99,7 @@ fn normalized(path: &str) -> String {
 }
 
 struct Row {
+    ordinal: usize,
     path: String,
     normalized: String,
     text: String,
@@ -115,12 +117,13 @@ impl Corpus {
         let mut index = Self::default();
         for (path, doc) in docs {
             let norm = normalized(&path);
-            for chunk in doc.chunks {
+            for (ordinal, chunk) in doc.chunks.into_iter().enumerate() {
                 let id = index.rows.len();
                 for (term, count) in terms(&format!("{path} {}", chunk.text)) {
                     index.postings.entry(term).or_default().push((id, count));
                 }
                 index.rows.push(Row {
+                    ordinal,
                     path: path.clone(),
                     normalized: norm.clone(),
                     text: chunk.text,
@@ -138,7 +141,7 @@ impl Corpus {
         vector: Option<&[f32]>,
         cancel: &AtomicBool,
         deadline: Instant,
-    ) -> (String, Vec<String>) {
+    ) -> (String, Vec<SourceRef>) {
         let scope: HashSet<_> = paths.iter().map(|v| normalized(v)).collect();
         let allowed = |row: &Row| {
             scope.is_empty()
@@ -194,13 +197,13 @@ impl Corpus {
         self.pack(&selected)
     }
 
-    fn pack(&self, ranked: &[(usize, f32)]) -> (String, Vec<String>) {
+    fn pack(&self, ranked: &[(usize, f32)]) -> (String, Vec<SourceRef>) {
         let mut refs = Vec::new();
         let mut seen: Vec<HashSet<String>> = Vec::new();
         let mut paths = HashMap::new();
         let mut context = String::new();
         let mut room = RAG_BUDGET;
-        for &(id, _) in ranked {
+        for &(id, score) in ranked {
             let row = &self.rows[id];
             let count = paths.entry(&row.path).or_insert(0);
             if *count >= 2 {
@@ -225,9 +228,21 @@ impl Corpus {
             context.push_str(&header);
             context.push_str(body);
             room -= units(&header) + units(body);
-            if *count == 0 {
-                refs.push(row.path.clone());
-            }
+            let digest = |s: &str, n: usize| {
+                super::library::sha256(s.as_bytes()).unwrap_or_default()[..n]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            };
+            let document_id = digest(&row.path, 16);
+            refs.push(SourceRef {
+                chunk_id: format!("{document_id}:{}:{}", row.ordinal, digest(&row.text, 6)),
+                document_id,
+                path: row.path.clone(),
+                name: row.path.rsplit('/').next().unwrap_or_default().into(),
+                score: f64::from(score),
+                excerpt: clip(body, 240).into(),
+            });
             *count += 1;
             seen.push(words);
             if seen.len() == 6 || body.len() != row.text.len() {

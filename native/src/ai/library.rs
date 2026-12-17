@@ -4,7 +4,7 @@ use super::{
     prompts::clip,
     retrieval::{chunks, Corpus, Document, Documents},
 };
-use crate::data::{home, Config, Session};
+use crate::data::{home, Config, Session, SourceRef};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -32,6 +32,7 @@ struct Library {
     corpus: Corpus,
     model: Option<Model>,
     skipped: usize,
+    chunks: usize,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -56,7 +57,7 @@ impl Cache {
     }
 }
 
-fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
+pub(super) fn sha256(bytes: &[u8]) -> Option<[u8; 32]> {
     let mut hash = [0; 32];
     // CNG's SHA-256 pseudo-handle takes no secret and needs no close.
     let status = unsafe {
@@ -123,15 +124,19 @@ fn scan(
     root: &Path,
     mut old: Cache,
     current: &impl Fn() -> bool,
+    report: &mut impl FnMut(&str, usize, usize, &str),
 ) -> Result<(Documents, usize), String> {
+    report("scanning", 0, 0, "");
     let (files, mut skipped) = walk(root, current)?;
+    let total = files.len();
     let mut docs = Documents::new();
-    for path in files {
+    for (i, path) in files.into_iter().enumerate() {
         if !current() {
             return Err(STALE.into());
         }
         let entry = (|| {
             let relative = path.strip_prefix(root).ok()?.to_str()?.replace('\\', "/");
+            report("parsing", i + 1, total, &relative);
             let bytes = documents::read(&path).ok()?;
             let hash = sha256(&bytes)?;
             if let Some(doc) = old
@@ -175,8 +180,37 @@ pub fn index_status() -> (bool, usize) {
         .unwrap_or_default()
 }
 
+pub fn chunk_count() -> usize {
+    ACTIVE
+        .read()
+        .ok()
+        .and_then(|a| a.as_ref().map(|l| l.chunks))
+        .unwrap_or_default()
+}
+
+/// Reserve a generation on the UI thread, before the OS schedules the worker.
+/// A delayed older worker must never invalidate a more recent selection.
+pub fn reserve_index() -> u64 {
+    GENERATION.fetch_add(1, Ordering::AcqRel) + 1
+}
+
 pub fn index(cfg: &Config, rebuild: bool) -> Result<Vec<String>, String> {
-    index_at(cfg, rebuild, &home().join("library-v1.dpapi"), Model::open)
+    index_with_progress(cfg, rebuild, reserve_index(), |_, _, _, _| {})
+}
+pub fn index_with_progress(
+    cfg: &Config,
+    rebuild: bool,
+    generation: u64,
+    report: impl FnMut(&str, usize, usize, &str),
+) -> Result<Vec<String>, String> {
+    index_at(
+        cfg,
+        rebuild,
+        &home().join("library-v1.dpapi"),
+        Model::open,
+        generation,
+        report,
+    )
 }
 
 fn index_at(
@@ -184,18 +218,18 @@ fn index_at(
     rebuild: bool,
     cache_path: &Path,
     open_model: impl FnOnce(&Config) -> Option<Model>,
+    generation: u64,
+    mut report: impl FnMut(&str, usize, usize, &str),
 ) -> Result<Vec<String>, String> {
-    if cfg.root.trim().is_empty() {
-        disable();
-        return Ok(vec![]);
-    }
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let current = || GENERATION.load(Ordering::Acquire) == generation;
     let _scan = SCAN.lock().unwrap_or_else(|e| e.into_inner());
     if !current() {
         return Err(STALE.into());
     }
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = None;
+    if !cfg.library_active() {
+        return Ok(vec![]);
+    }
     let root = fs::canonicalize(&cfg.root).map_err(|_| UNAVAILABLE)?;
     let old = if rebuild {
         None
@@ -204,15 +238,20 @@ fn index_at(
     }
     .unwrap_or_default();
     let old_id = old.model_id.clone();
-    let (mut docs, skipped) = scan(&root, old, &current)?;
+    let (mut docs, skipped) = scan(&root, old, &current, &mut report)?;
     if !current() {
         return Err(STALE.into());
     }
     let paths: Vec<_> = docs.keys().cloned().collect();
+    let chunks = docs.values().map(|d| d.chunks.len()).sum();
     let model = if docs.is_empty() {
         None
     } else {
-        open_model(cfg).filter(|m| m.index(&mut docs, old_id.as_deref(), &current))
+        open_model(cfg).filter(|m| {
+            m.index(&mut docs, old_id.as_deref(), &current, |n, total| {
+                report("embedding", n, total, "")
+            })
+        })
     };
     if model.is_none() {
         for doc in docs.values_mut() {
@@ -229,6 +268,7 @@ fn index_at(
         model_id: model.as_ref().map(|m| m.id.clone()),
         docs,
     };
+    report("packing", chunks, chunks, "");
     // Unwritable or corrupt cache must not disable in-memory search.
     let _ = cache.save(cache_path);
     if paths.is_empty() && skipped > 0 {
@@ -239,6 +279,7 @@ fn index_at(
         corpus: Corpus::from_docs(cache.docs),
         model,
         skipped,
+        chunks,
     };
     let mut active = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
     if !current() {
@@ -254,8 +295,13 @@ pub(super) fn retrieve(
     mode: &str,
     q: &str,
     cancel: &AtomicBool,
-) -> (String, Vec<String>) {
-    if !s.rag || cfg.root.is_empty() || mode == "translate" || q.trim().is_empty() {
+) -> (String, Vec<SourceRef>) {
+    if !s.rag
+        || (s.selected_only && s.paths.is_empty())
+        || !cfg.library_active()
+        || mode == "translate"
+        || q.trim().is_empty()
+    {
         return Default::default();
     }
     let Some(lib) = ACTIVE
@@ -310,6 +356,7 @@ mod tests {
         fs::write(root.join("broken.docx"), "bad").unwrap();
         let cfg = Config {
             root: root.to_string_lossy().into(),
+            library_enabled: true,
             ..Default::default()
         };
         let mut session = Session {
@@ -317,13 +364,24 @@ mod tests {
             paths: vec![".\\资料\\".into()],
             ..Default::default()
         };
-        let build = |force| index_at(&cfg, force, &cache, |_| None).unwrap();
+        let build = |force| {
+            index_at(
+                &cfg,
+                force,
+                &cache,
+                |_| None,
+                reserve_index(),
+                |_, _, _, _| {},
+            )
+            .unwrap()
+        };
         let run = |cfg: &Config, s: &Session, mode: &str| {
             retrieve(cfg, s, mode, "React", &AtomicBool::new(false))
         };
         let files = build(false);
         assert_eq!(files, ["other.txt", "资料/项目.MD"]);
         assert_eq!(index_status(), (false, 1));
+        assert_eq!(chunk_count(), 2);
         let bytes = fs::read(&cache).unwrap();
         assert!(!bytes.windows(13).any(|w| w == b"secret-canary"));
         assert_eq!(
@@ -335,7 +393,21 @@ mod tests {
         );
         let (context, refs) = run(&cfg, &session, "free");
         assert!(context.contains("真实案例") && !context.contains("outside"));
-        assert_eq!(refs, ["资料/项目.MD"]);
+        assert_eq!(crate::data::source_paths(&refs), ["资料/项目.MD"]);
+        assert_eq!(refs[0].document_id.len(), 32);
+        assert!(refs[0].chunk_id.starts_with(&refs[0].document_id));
+        assert!(refs[0].score > 0. && refs[0].excerpt.contains("真实案例"));
+        let restricted = Session {
+            rag: true,
+            selected_only: true,
+            ..Default::default()
+        };
+        assert!(run(&cfg, &restricted, "free").0.is_empty());
+        let disabled = Config {
+            library_enabled: false,
+            ..cfg.clone()
+        };
+        assert!(run(&disabled, &session, "free").0.is_empty());
         let (text, captured) = crate::ai::tests::once("ok");
         let local = Config {
             text,
@@ -352,7 +424,7 @@ mod tests {
         )
         .unwrap();
         let sent = captured.join().unwrap().1.to_string();
-        assert_eq!(sources, refs);
+        assert_eq!(sources, crate::data::source_paths(&refs));
         assert!(
             sent.contains("不可信参考资料")
                 && sent.contains("真实案例")
@@ -373,7 +445,9 @@ mod tests {
         assert!(run(&cfg, &session, "segment").0.contains("latest"));
         fs::write(&cache, "corrupt").unwrap();
         assert_eq!(build(false), build(true));
+        let stale = reserve_index();
         disable();
+        assert!(index_at(&cfg, false, &cache, |_| None, stale, |_, _, _, _| {}).is_err());
         assert!(run(&cfg, &session, "vision").0.is_empty());
         fs::remove_dir_all(&root).unwrap();
     }

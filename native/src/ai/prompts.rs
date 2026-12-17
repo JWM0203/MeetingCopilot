@@ -61,6 +61,7 @@ const MEMO: &str = "你是面试会话的备忘维护器。把新一轮问答合
 合并去重；超长时优先丢最旧的已问问题。只输出备忘本身，不要任何解释。";
 
 pub(super) const RAG_BUDGET: usize = 3600;
+const BACKGROUND_BUDGET: usize = 8000;
 const BRIEF: &str = "请在一至三句话内简短回答。";
 
 fn priority_clip(text: &str, budget: usize, priority: &Regex) -> String {
@@ -93,25 +94,42 @@ fn priority_clip(text: &str, budget: usize, priority: &Regex) -> String {
         .join("\n\n")
 }
 
-fn background(s: &Session) -> (String, String) {
-    let resume = s.resume_text.trim();
+fn materials<'a>(cfg: &'a Config, s: &'a Session) -> (&'a str, &'a str) {
     let jd = s.jd_text.trim();
+    let resume = s.resume_text.trim();
+    if resume.is_empty() && jd.is_empty() {
+        (cfg.background_text.trim(), jd)
+    } else {
+        (resume, jd)
+    }
+}
+
+fn background(cfg: &Config, s: &Session) -> (String, String) {
+    let (resume, jd) = materials(cfg, s);
     (
         priority_clip(
             resume,
-            if jd.is_empty() { 8000 } else { 5000 },
+            if jd.is_empty() {
+                BACKGROUND_BUDGET
+            } else {
+                5000
+            },
             &RESUME_PRIORITY,
         ),
         priority_clip(
             jd,
-            if resume.is_empty() { 8000 } else { 3000 },
+            if resume.is_empty() {
+                BACKGROUND_BUDGET
+            } else {
+                3000
+            },
             &JD_PRIORITY,
         ),
     )
 }
 
 pub(super) fn prefix(cfg: &Config, s: &Session) -> String {
-    let (resume, jd) = background(s);
+    let (resume, jd) = background(cfg, s);
     let mut text = PERSONA.to_owned();
     if cfg.brief {
         text = text.replace("全文控制在 30-60 秒内可念完（约 150-350 字）；", BRIEF);
@@ -206,7 +224,7 @@ fn vision(cfg: &Config, s: &Session, question: &str, image: &str, refs: &str) ->
     if cfg.brief {
         system.push_str(BRIEF);
     }
-    let (resume, jd) = background(s);
+    let (resume, jd) = background(cfg, s);
     if !resume.is_empty() {
         system.push_str(&format!("\n\n【本人资料（简历）】\n{resume}"));
     }
@@ -258,12 +276,16 @@ pub(super) fn messages(
     let mut out = Vec::new();
     if mode == "free" {
         // Free chat has no persona or memo. Keep the question verbatim.
-        let (resume, jd) = background(s);
+        // Legacy free chat clips each slot independently, in source order.
+        let (resume, jd) = materials(cfg, s);
         if !resume.is_empty() {
-            refs.push(format!("【本人资料（简历）】\n{resume}"));
+            refs.push(format!(
+                "【本人资料（简历）】\n{}",
+                clip(resume, BACKGROUND_BUDGET)
+            ));
         }
         if !jd.is_empty() {
-            refs.push(format!("【岗位JD】\n{jd}"));
+            refs.push(format!("【岗位JD】\n{}", clip(jd, BACKGROUND_BUDGET)));
         }
         if !transcript.is_empty() {
             refs.push(format!("【最近的对话转录】\n{transcript}"));

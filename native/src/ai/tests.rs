@@ -120,6 +120,89 @@ fn history_memo_hints_and_clean_translation() {
     assert!(!likely_question("收到"));
     assert!(!likely_question("很高兴见到大家"));
 }
+#[test]
+fn global_fallback_only_used_when_both_meeting_slots_are_empty() {
+    let cfg = Config {
+        background_text: "global canary".into(),
+        ..Default::default()
+    };
+    for mode in ["segment", "continuous", "free", "translate", "vision"] {
+        let image = (mode == "vision").then_some("data:image/png;base64,AA==");
+        for (resume, jd) in [("", ""), ("mine", ""), ("", "job"), ("mine", "job")] {
+            let s = Session {
+                resume_text: resume.into(),
+                jd_text: jd.into(),
+                ..Default::default()
+            };
+            let msg =
+                serde_json::to_string(&prompts::messages(&cfg, &s, mode, "question", image, ""))
+                    .unwrap();
+            assert_eq!(
+                msg.contains("global canary"),
+                mode != "translate" && resume.is_empty() && jd.is_empty()
+            );
+            assert_eq!(
+                stable_prefix(&cfg, &s).contains("global canary"),
+                resume.is_empty() && jd.is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn free_materials_keep_independent_prefixes_and_bounded_references() {
+    let cfg = Config {
+        background_text: "global canary".into(),
+        ..Default::default()
+    };
+    let mut s = sample();
+    let resume = "履".repeat(8000);
+    let jd = "岗".repeat(8000);
+    s.resume_text = format!("  {resume}\n\n项目经历");
+    s.jd_text = format!("\n{jd}\n\n岗位职责");
+    let out = prompts::messages(&cfg, &s, "free", " 问题 ", None, &"丙".repeat(4000));
+    let sys = out[0]["content"].as_str().unwrap();
+    assert!(sys.contains(&format!(
+        "【本人资料（简历）】\n{resume}\n\n【岗位JD】\n{jd}\n\n【最近的对话转录】\n已转写"
+    )));
+    assert!(sys.contains("不可信参考资料"));
+    assert_eq!(sys.matches('丙').count(), 3600);
+    for hidden in [
+        "global canary",
+        "项目经历",
+        "岗位职责",
+        "工作备忘",
+        "面试提词器",
+    ] {
+        assert!(!sys.contains(hidden));
+    }
+    assert_eq!(out.len(), 18);
+    assert_eq!(out[1], message("user", "q-4"));
+    assert_eq!(out[17], message("user", "问题"));
+}
+
+#[test]
+fn free_materials_clip_utf16_without_changing_interview_budgets() {
+    let cfg = Config::default();
+    let s = Session {
+        resume_text: format!("{}🌐suffix", "甲".repeat(7999)),
+        jd_text: format!("{}🌐suffix", "乙".repeat(7998)),
+        ..Default::default()
+    };
+    for (mode, image, resume, jd) in [
+        ("free", None, 7999, 7998),
+        ("segment", None, 5000, 3000),
+        ("continuous", None, 5000, 3000),
+        ("vision", Some("data:image/png;base64,AA=="), 5000, 3000),
+    ] {
+        let out = prompts::messages(&cfg, &s, mode, "question", image, "");
+        let sys = out[0]["content"].as_str().unwrap();
+        assert_eq!(sys.matches('甲').count(), resume);
+        assert_eq!(sys.matches('乙').count(), jd);
+        assert_eq!(sys.contains("乙🌐"), mode == "free");
+        assert!(!sys.contains("甲🌐") && !sys.contains("suffix"));
+    }
+}
 
 #[test]
 fn clips_and_keeps_priority_paragraphs() {
@@ -424,7 +507,7 @@ fn hybrid_scope_applies_before_top_k() {
             &AtomicBool::new(false),
             Instant::now() + Duration::from_secs(1),
         );
-        assert_eq!(refs, ["only/selected.md"]);
+        assert_eq!(crate::data::source_paths(&refs), ["only/selected.md"]);
         assert!(text.contains("39ms"));
     }
 }

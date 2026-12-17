@@ -1,30 +1,44 @@
 use super::*;
-use egui::{Align, Layout, Order};
-fn label<'a>(en: bool, zh: &'a str, eng: &'a str) -> &'a str {
+use egui::{Align, Layout};
+pub(crate) fn label<'a>(en: bool, zh: &'a str, eng: &'a str) -> &'a str {
     if en {
         eng
     } else {
         zh
     }
 }
-fn title(ui: &mut Ui, p: Palette, t: &str) {
+pub(crate) fn title(ui: &mut Ui, p: Palette, t: &str) {
     ui.add_space(6.);
-    ui.label(RichText::new(t).font(bold(13.)).color(p.accent));
+    ui.label(RichText::new(t).font(font(12.)).color(p.dim));
     ui.add_space(2.);
 }
-fn subtle(ui: &mut Ui, p: Palette, t: &str) {
+pub(crate) fn subtle(ui: &mut Ui, p: Palette, t: &str) {
     ui.add(egui::Label::new(RichText::new(t).size(12.).color(p.dim)).wrap());
 }
-fn row(ui: &mut Ui, p: Palette, t: &str, ctrl: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.);
-        ui.label(RichText::new(t).font(font(13.)).color(p.text));
-        ui.with_layout(Layout::right_to_left(Align::Center), ctrl);
-    });
+pub(crate) fn row(ui: &mut Ui, p: Palette, t: &str, ctrl: impl FnOnce(&mut Ui)) {
+    let menu = ui.layer_id().order == egui::Order::Foreground;
+    let line = ui
+        .horizontal(|ui| {
+            ui.set_min_height(if menu { 28. } else { 43. });
+            ui.label(RichText::new(t).font(font(13.)).color(p.text));
+            ui.with_layout(Layout::right_to_left(Align::Center), ctrl);
+        })
+        .response
+        .rect;
+    if !menu {
+        ui.painter().hline(
+            line.x_range(),
+            line.bottom() + 2.,
+            Stroke::new(0.7, alpha(p.dim, 30)),
+        );
+    }
 }
-fn toggle(ui: &mut Ui, p: Palette, t: &str, on: &mut bool) {
+pub(crate) fn toggle(ui: &mut Ui, p: Palette, t: &str, on: &mut bool) {
     row(ui, p, t, |ui| {
         let (rect, btn) = ui.allocate_exact_size(vec2(34., 20.), Sense::click());
+        if crate::menu::take_popup_focus(ui) {
+            btn.request_focus()
+        }
         if btn.clicked() {
             *on = !*on
         }
@@ -58,7 +72,13 @@ fn select(
         .find(|(k, _)| *k == value)
         .map_or_else(|| value.clone(), |(_, v)| v.to_string());
     row(ui, p, title, |ui| {
-        let width = ui.available_width().clamp(90., 210.);
+        let width = (ui
+            .painter()
+            .layout_no_wrap(current.clone(), font(13.), p.text)
+            .size()
+            .x
+            + 49.)
+            .clamp(90., ui.available_width().clamp(92., 210.));
         egui::ComboBox::from_id_salt(id)
             .width(width)
             .selected_text(current)
@@ -91,52 +111,89 @@ fn options<T: Copy + PartialEq>(
     options: &[(T, &str)],
 ) {
     row(ui, p, t, |ui| {
-        for (v, name) in options.iter().rev() {
-            if ui.selectable_label(*value == *v, *name).clicked() {
+        let part = (ui.available_width() / options.len() as f32).min(55.);
+        let (bar, _) =
+            ui.allocate_exact_size(vec2(part * options.len() as f32, 32.), Sense::hover());
+        ui.painter().rect_filled(bar, 8, p.pill);
+        for (i, (v, name)) in options.iter().enumerate() {
+            let item = r(
+                bar.left() + i as f32 * part + 2.,
+                bar.top() + 2.,
+                part - 4.,
+                28.,
+            );
+            if *value == *v {
+                ui.painter().rect_filled(item, 6, p.field);
+            }
+            if button(
+                ui,
+                name,
+                item,
+                name,
+                font(12.),
+                if *value == *v { p.fg } else { p.dim },
+                p,
+                false,
+            ) {
                 *value = *v
             }
         }
     })
 }
-fn slider(ui: &mut Ui, p: Palette, en: bool, cfg: &mut Config) {
-    row(ui, p, label(en, "面板透明度", "Panel opacity"), |ui| {
-        ui.label(RichText::new(format!("{}%", cfg.alpha)).color(p.accent));
-    });
-    ui.spacing_mut().slider_width = ui.available_width() - 4.;
-    ui.add(
-        egui::Slider::new(&mut cfg.alpha, 15..=100)
-            .step_by(5.)
-            .show_value(false)
-            .trailing_fill(true),
-    );
-    ui.columns(4, |cols| {
-        for (i, (v, zh, eng)) in [
-            (15, "通透", "Clear"),
-            (55, "默认", "Default"),
-            (80, "清晰", "Dense"),
-            (100, "实色", "Solid"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            if cols[i]
-                .selectable_label(cfg.alpha == *v, label(en, zh, eng))
-                .clicked()
-            {
-                cfg.alpha = *v
-            }
-        }
-    });
-}
+const TEXT_PRESETS: &[(&str, &str, &str)] = &[
+    (
+        "DeepSeek Flash",
+        "https://api.deepseek.com/v1",
+        "deepseek-flash",
+    ),
+    (
+        "DeepSeek V4 Flash",
+        "https://api.deepseek.com/v1",
+        "deepseek-v4-flash",
+    ),
+    (
+        "DeepSeek V4 Pro",
+        "https://api.deepseek.com/v1",
+        "deepseek-v4-pro",
+    ),
+    (
+        "MiMo V2.5 Pro",
+        "https://api.xiaomimimo.com/v1",
+        "mimo-v2.5-pro",
+    ),
+];
+const VISION_PRESETS: &[(&str, &str, &str)] = &[
+    ("MiMo V2.5", "https://api.xiaomimimo.com/v1", "mimo-v2.5"),
+    (
+        "Gemini Flash",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-2.5-flash",
+    ),
+];
+const REALTIME_PRESETS: &[(&str, &str, &str)] = &[
+    (
+        "fun-asr-realtime",
+        "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+        "fun-asr-realtime",
+    ),
+    (
+        "paraformer-realtime-v2",
+        "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+        "paraformer-realtime-v2",
+    ),
+];
+const SEGMENT_PRESETS: &[(&str, &str, &str)] =
+    &[("MiMo ASR", "https://api.xiaomimimo.com/v1", "mimo-v2.5-asr")];
 fn endpoint(
     ui: &mut Ui,
     p: Palette,
     en: bool,
     ep: &mut Endpoint,
     list: &[(&str, &str, &str)],
-    vision: bool,
-    demo: bool,
+    saved: &Endpoint,
+    mode: (bool, bool),
 ) -> bool {
+    let (vision, demo) = mode;
     let name = list
         .iter()
         .find(|(_, url, m)| ep.url == *url && ep.model == *m)
@@ -169,42 +226,63 @@ fn endpoint(
                 }
             });
     });
+    if demo {
+        return false;
+    }
     let url = ep.url.clone();
     edit(ui, p, "URL", &mut ep.url, false);
     if ep.url != url {
         ep.key.clear()
     }
     edit(ui, p, label(en, "模型名", "Model"), &mut ep.model, false);
-    if !demo {
-        edit(ui, p, "API Key", &mut ep.key, true)
-    }
+    let key = sanitize_key(&ep.key);
+    let key_label = if key.chars().count() > 8 {
+        format!(
+            "Key ····{}",
+            key.chars()
+                .skip(key.chars().count() - 4)
+                .collect::<String>()
+        )
+    } else {
+        "API Key".to_owned()
+    };
+    edit(ui, p, &key_label, &mut ep.key, true);
     if vision {
         edit(ui, p, label(en, "独立代理", "Proxy"), &mut ep.proxy, false)
     }
     let mut test = false;
-    ui.horizontal(|ui| {
-        if demo {
-            ui.label(label(en, "离线演示", "Offline demo"));
-            return;
-        }
+    ui.horizontal_wrapped(|ui| {
         test = ui
             .button(label(en, "测试连接", "Test connection"))
             .clicked();
         if !ep.key.is_empty() && ui.button(label(en, "清除密钥", "Clear key")).clicked() {
             ep.key.clear()
         }
+        if ep.url == saved.url
+            && ep.key != saved.key
+            && !saved.key.is_empty()
+            && ui.button(label(en, "撤销", "Undo")).clicked()
+        {
+            ep.key.clone_from(&saved.key);
+        }
+        if let Some(site) = crate::setup::key_page(&ep.url) {
+            ui.hyperlink_to(label(en, "申请密钥", "Get key"), site);
+        }
     });
     test
 }
 impl Desk {
     fn probe_message(&self, ui: &mut Ui, p: Palette, index: usize) {
-        if self
-            .checked
-            .as_ref()
-            .is_some_and(|(slot, cfg)| *slot == index && cfg == &self.draft)
-            && !self.settings_message.is_empty()
+        let slot = self.draft.test_slot(index);
+        if self.checked.as_ref().is_some_and(|(slot, cfg)| {
+            *slot == index
+                && cfg.test_slot(index) == self.draft.test_slot(index)
+                && self.draft.same_test(cfg, cfg.test_slot(index))
+        }) && !self.settings_message.is_empty()
         {
             subtle(ui, p, &self.settings_message);
+        } else if let Some(v) = self.draft.verdicts[slot] {
+            subtle(ui, p, &crate::setup::verdict(v, self.draft.ui_en));
         }
     }
     pub fn settings(&mut self, ui: &mut Ui, p: Palette, b: Rect, tight: bool) {
@@ -233,8 +311,8 @@ impl Desk {
             glyph(16.),
             p.dim,
         );
-        let name = if !self.cfg.setup {
-            t("首次配置", "First setup")
+        let name = if self.guiding {
+            t("快速配置", "Quick setup")
         } else if page == Page::Help {
             t("帮助与诊断", "Help & diagnostics")
         } else {
@@ -258,17 +336,24 @@ impl Desk {
             self.close_page();
             return;
         }
-        let tw = (w - 22.) / 5.;
-        for (i, (pg, zh, english)) in [
-            (Page::Look, "外观", "Look"),
-            (Page::Audio, "音频", "Audio"),
-            (Page::Model, "模型", "Models"),
-            (Page::Files, "资料库", "Files"),
-            (Page::Other, "其他", "More"),
-        ]
-        .iter()
-        .enumerate()
-        {
+        let tabs: &[_] = if self.guiding {
+            &[
+                (Page::Plan, "方案", "Plan"),
+                (Page::Model, "模型", "Models"),
+                (Page::Audio, "音频", "Audio"),
+                (Page::Review, "确认", "Review"),
+            ]
+        } else {
+            &[
+                (Page::Look, "外观", "Look"),
+                (Page::Audio, "音频", "Audio"),
+                (Page::Model, "模型", "Models"),
+                (Page::Files, "资料库", "Files"),
+                (Page::Other, "其他", "More"),
+            ]
+        };
+        let tw = (w - 22.) / tabs.len() as f32;
+        for (i, (pg, zh, english)) in tabs.iter().enumerate() {
             let rect = r(x + 11. + i as f32 * tw, y + head, tw, 34.);
             let on = *pg == page;
             if button(
@@ -302,13 +387,86 @@ impl Desk {
             .id_salt(("tabs", page as usize))
             .auto_shrink([false, false]);
         sheet.show(&mut sc, |ui| {
+            let style = ui.style_mut();
+            style.spacing.combo_width = 82.;
+            style.spacing.interact_size.y = 32.;
+            style.spacing.button_padding = vec2(10., 6.);
+            for w in [
+                &mut style.visuals.widgets.inactive,
+                &mut style.visuals.widgets.hovered,
+                &mut style.visuals.widgets.active,
+            ] {
+                w.weak_bg_fill = p.field;
+                w.bg_fill = p.field;
+                w.bg_stroke = Stroke::new(1., p.line);
+                w.corner_radius = egui::CornerRadius::same(8);
+            }
             ui.set_min_width(ui.available_width() - 3.0);
+            ui.add_space(8.);
             ui.spacing_mut().item_spacing.y = 6.;
+            let before = self.draft.clone();
             self.sheet_body(ui, p, page, tight);
+            if self.page.is_some() {
+                self.draft.invalidate_tests(&before);
+            }
             ui.add_space(12.);
         });
         line(ui, x, h - tail, x + w, h - tail, p.line);
         let cy = h - tail / 2.;
+        if self.guiding {
+            let index = self.step_index();
+            if button(
+                ui,
+                "finish-later",
+                r(x + pad, cy - 16., 106., 32.),
+                t("保存并稍后继续", "Save for later"),
+                font(12.),
+                p.dim,
+                p,
+                false,
+            ) {
+                self.save_step(false);
+                return;
+            }
+            if index > 0
+                && button(
+                    ui,
+                    "prev-step",
+                    r(x + w - 157., cy - 16., 67., 32.),
+                    t("上一步", "Back"),
+                    font(13.),
+                    p.dim,
+                    p,
+                    false,
+                )
+            {
+                self.page(crate::setup::step(index - 1));
+            }
+            let next = r(x + w - 87., cy - 16., 70., 32.);
+            ui.painter().rect_filled(next, 7, p.accent);
+            let last = index + 1 == crate::setup::PAGES.len();
+            if button(
+                ui,
+                "next-step",
+                next,
+                if last {
+                    t("完成", "Finish")
+                } else {
+                    t("下一步", "Next")
+                },
+                bold(13.),
+                p.inverse,
+                p,
+                false,
+            ) {
+                if last {
+                    self.apply()
+                } else {
+                    self.page(crate::setup::step(index + 1))
+                }
+            }
+            return;
+        }
         let status = if self.demo {
             t("演示", "Demo")
         } else if self.probe_busy {
@@ -356,6 +514,8 @@ impl Desk {
         let en = self.draft.ui_en;
         let t = |a, b| label(en, a, b);
         match page {
+            Page::Plan => self.plans(ui, p),
+            Page::Review => self.review_setup(ui, p),
             Page::Look => {
                 title(ui, p, t("主题", "Theme"));
                 ui.columns(2, |cols| {
@@ -428,14 +588,7 @@ impl Desk {
                     &mut self.draft.system_theme,
                 );
                 ui.separator();
-                slider(ui, p, en, &mut self.draft);
-                ui.separator();
-                toggle(
-                    ui,
-                    p,
-                    t("背景磨砂", "Background blur"),
-                    &mut self.draft.frost,
-                );
+                crate::appearance::panel_controls(ui, p, en, &mut self.draft);
                 options(
                     ui,
                     p,
@@ -468,49 +621,32 @@ impl Desk {
                     );
                 }
                 for i in 0..2 {
-                    let active = self.inputs[i].active();
+                    let active = self.inputs[i].active() || self.inputs[i].switch_mic;
                     let mut a = active;
-                    toggle(
-                        ui,
-                        p,
-                        if i == 0 {
+                    if self.guiding && !active {
+                        ui.label(if i == 0 {
                             t("会议声音", "System audio")
                         } else {
                             t("我的麦克风", "Microphone")
-                        },
-                        &mut a,
-                    );
-                    if a != active {
-                        self.capture(i)
-                    }
-                    let level = if self.demo && a {
-                        if i == 0 {
-                            20
-                        } else {
-                            13
-                        }
+                        });
                     } else {
-                        (self.inputs[i].level.sqrt() * 48.) as i32
-                    };
-                    let (meter, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 7.), Sense::hover());
-                    let length = meter.width() / 30.;
-                    for j in 0..30 {
-                        ui.painter().rect_filled(
-                            r(
-                                meter.left() + j as f32 * length,
-                                meter.top(),
-                                length - 3.,
-                                6.,
-                            ),
-                            2,
-                            if j < level && a { p.accent } else { p.line },
+                        toggle(
+                            ui,
+                            p,
+                            if i == 0 {
+                                t("会议声音", "System audio")
+                            } else {
+                                t("我的麦克风", "Microphone")
+                            },
+                            &mut a,
                         );
+                        if a != active {
+                            self.capture(i)
+                        }
                     }
-                    if !self.inputs[i].info.is_empty() {
-                        subtle(ui, p, &self.inputs[i].info)
-                    }
+                    self.meter(ui, p, i, active);
                 }
+                let before = self.draft.mic.clone();
                 let mut items = vec![("", t("系统默认", "Default device"))];
                 items.extend(self.devices.iter().map(|s| (s.as_str(), s.as_str())));
                 select(
@@ -521,10 +657,22 @@ impl Desk {
                     &mut self.draft.mic,
                     &items,
                 );
+                if self.draft.mic != before {
+                    self.previews[1] = Default::default();
+                }
                 if ui.button(t("刷新设备", "Refresh inputs")).clicked() && !self.demo {
                     self.devices = asr::devices()
                 }
+                if self.guiding {
+                    return;
+                }
                 ui.separator();
+                toggle(
+                    ui,
+                    p,
+                    t("双语转写", "Bilingual transcript"),
+                    &mut self.draft_double,
+                );
                 self.recognition(ui, p, en);
                 if ui
                     .button(t("服务状态与诊断", "Service diagnostics"))
@@ -534,32 +682,6 @@ impl Desk {
                 }
             }
             Page::Model => {
-                if !self.cfg.setup {
-                    title(ui, p, t("选择起步方案", "Start with a preset"));
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(t("本地转写", "Local")).clicked() {
-                            self.draft.backend = "local-realtime".into()
-                        }
-                        if ui.button(t("百炼流式", "Realtime")).clicked() {
-                            self.draft.backend = "cloud-realtime".into()
-                        }
-                        if ui.button("MiMo").clicked() {
-                            self.draft.backend = "cloud".into();
-                            if self.draft.text.url != "https://api.xiaomimimo.com/v1" {
-                                self.draft.text =
-                                    Endpoint::at("https://api.xiaomimimo.com/v1", "mimo-v2.5-pro")
-                            }
-                        }
-                    });
-                    subtle(
-                        ui,
-                        p,
-                        t(
-                            "仅转写时，回答模型可留空。",
-                            "You can skip the answer model for transcription only.",
-                        ),
-                    );
-                }
                 if !self.demo {
                     subtle(
                         ui,
@@ -571,7 +693,7 @@ impl Desk {
                     )
                 }
                 self.recognition(ui, p, en);
-                ui.separator();
+                ui.add_space(5.);
                 title(ui, p, t("回答偏好", "Answers"));
                 toggle(
                     ui,
@@ -601,6 +723,17 @@ impl Desk {
                 );
                 ui.separator();
                 title(ui, p, t("文本模型与翻译", "Text and translation"));
+                if !self.demo
+                    && crate::setup::can_copy(&self.draft)
+                    && ui
+                        .button(t(
+                            "复制 MiMo 语音密钥到文本模型",
+                            "Copy MiMo speech key to text",
+                        ))
+                        .clicked()
+                {
+                    self.draft.text.key.clone_from(&self.draft.segment.key);
+                }
                 if ui
                     .push_id("text", |ui| {
                         endpoint(
@@ -608,30 +741,9 @@ impl Desk {
                             p,
                             en,
                             &mut self.draft.text,
-                            &[
-                                (
-                                    "DeepSeek Flash",
-                                    "https://api.deepseek.com/v1",
-                                    "deepseek-flash",
-                                ),
-                                (
-                                    "DeepSeek V4 Flash",
-                                    "https://api.deepseek.com/v1",
-                                    "deepseek-v4-flash",
-                                ),
-                                (
-                                    "DeepSeek V4 Pro",
-                                    "https://api.deepseek.com/v1",
-                                    "deepseek-v4-pro",
-                                ),
-                                (
-                                    "MiMo V2.5 Pro",
-                                    "https://api.xiaomimimo.com/v1",
-                                    "mimo-v2.5-pro",
-                                ),
-                            ],
-                            false,
-                            self.demo,
+                            TEXT_PRESETS,
+                            &self.cfg.text,
+                            (false, self.demo),
                         )
                     })
                     .inner
@@ -648,16 +760,9 @@ impl Desk {
                             p,
                             en,
                             &mut self.draft.vision,
-                            &[
-                                ("MiMo V2.5", "https://api.xiaomimimo.com/v1", "mimo-v2.5"),
-                                (
-                                    "Gemini Flash",
-                                    "https://generativelanguage.googleapis.com/v1beta/openai",
-                                    "gemini-2.5-flash",
-                                ),
-                            ],
-                            true,
-                            self.demo,
+                            VISION_PRESETS,
+                            &self.cfg.vision,
+                            (true, self.demo),
                         )
                     })
                     .inner
@@ -666,122 +771,7 @@ impl Desk {
                 }
                 self.probe_message(ui, p, 2);
             }
-            Page::Files => {
-                title(ui, p, t("本次会议", "This meeting"));
-                for (key, zh, english) in [
-                    ("resume", "简历", "Résumé"),
-                    ("jd", "岗位说明", "Job description"),
-                ] {
-                    let name = if key == "resume" {
-                        &self.book.active().resume_name
-                    } else {
-                        &self.book.active().jd_name
-                    };
-                    let display = if name.is_empty() {
-                        t("导入", "Import").into()
-                    } else {
-                        short(name, 16)
-                    };
-                    let set = !name.is_empty();
-                    let mut clear = false;
-                    let mut open = false;
-                    row(ui, p, t(zh, english), |ui| {
-                        if set && ui.small_button("×").clicked() {
-                            clear = true
-                        }
-                        if ui.button(display).clicked() {
-                            open = true
-                        }
-                    });
-                    if clear {
-                        let sess = self.book.edit();
-                        if key == "resume" {
-                            sess.resume_name.clear();
-                            sess.resume_text.clear()
-                        } else {
-                            sess.jd_name.clear();
-                            sess.jd_text.clear()
-                        }
-                        self.mark()
-                    }
-                    if open {
-                        self.import(key)
-                    }
-                }
-                subtle(
-                    ui,
-                    p,
-                    t(
-                        "支持 PDF、DOCX、Markdown 和纯文本。",
-                        "PDF, DOCX, Markdown and text files.",
-                    ),
-                );
-                ui.separator();
-                title(ui, p, t("本地资料库", "Local library"));
-                subtle(ui,p,t("本地检索，可选离线 E5 模型。相关片段会随问题发送到回答模型。","Local search with optional offline E5. Matching excerpts are sent to your answer provider."));
-                if !self.draft.root.is_empty() {
-                    ui.label(&self.draft.root);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(t("选择文件夹", "Choose folder")).clicked() {
-                        self.import("root")
-                    }
-                    if !self.draft.root.is_empty() {
-                        if ui.button(t("关闭", "Disable")).clicked() {
-                            self.draft.root.clear()
-                        }
-                        if self.cfg.root == self.draft.root
-                            && ui.button(t("重建索引", "Rebuild")).clicked()
-                        {
-                            self.scan(true)
-                        }
-                    }
-                });
-                subtle(ui, p, &self.library_info);
-                if !self.cfg.root.is_empty() && self.draft.root == self.cfg.root {
-                    title(ui, p, t("本次会议的范围", "Meeting scope"));
-                    subtle(
-                        ui,
-                        p,
-                        t(
-                            "范围修改即时生效。全不选时使用全部资料。",
-                            "Scope changes apply immediately. Select none for all documents.",
-                        ),
-                    );
-                    let mut changed = false;
-                    let sess = self.book.edit();
-                    let old = sess.rag;
-                    toggle(
-                        ui,
-                        p,
-                        t("本会话使用资料库", "Use this library"),
-                        &mut sess.rag,
-                    );
-                    if sess.rag {
-                        for path in &self.docs {
-                            let mut yes = sess.paths.contains(path);
-                            if ui.checkbox(&mut yes, path).changed() {
-                                if yes {
-                                    sess.paths.push(path.clone())
-                                } else {
-                                    sess.paths.retain(|s| s != path)
-                                }
-                                changed = true
-                            }
-                        }
-                    }
-                    if changed || old != sess.rag {
-                        self.mark()
-                    }
-                }
-                ui.separator();
-                if ui
-                    .button(t("导入旧版会话副本", "Import a sessions.json copy"))
-                    .clicked()
-                {
-                    self.import("sessions")
-                }
-            }
+            Page::Files => self.files(ui, p, en),
             Page::Other => {
                 title(ui, p, t("共享与录屏", "Sharing and recording"));
                 let state = match self.protected {
@@ -835,13 +825,53 @@ impl Desk {
                     &mut self.draft.launch,
                 );
                 toggle(ui, p, t("显示延迟 HUD", "Latency HUD"), &mut self.draft.hud);
+                if ui
+                    .button(t("重新运行配置向导", "Run setup again"))
+                    .clicked()
+                {
+                    self.page(Page::Plan)
+                }
                 if ui.button(t("帮助与诊断", "Help & diagnostics")).clicked() {
                     self.page(Page::Help)
                 }
             }
             Page::Help => {
                 title(ui, p, t("服务诊断", "Service diagnostics"));
-                let report=format!("MeetingCopilot · Windows x64\nASR   {}  {}\nSystem   {} frames\nMic   {} frames\nLatency   {} ms · infer   {} ms\nProtection   {:?}\nText   {}   Vision   {}",self.cfg.backend,self.cfg.local_model,self.inputs[0].frames,self.inputs[1].frames,self.stats[0],self.stats[1],self.protected,self.cfg.text.ready(),self.cfg.vision.ready());
+                if !self.demo {
+                    subtle(
+                        ui,
+                        p,
+                        t(
+                            "测试会使用当前填写的配置，服务商可能计费。",
+                            "Tests use the current fields and may incur provider fees.",
+                        ),
+                    );
+                    for (role, zh, eng) in [
+                        (0, "语音识别", "Speech"),
+                        (1, "文本与翻译", "Text"),
+                        (2, "截图问答", "Vision"),
+                    ] {
+                        let mut run = false;
+                        row(ui, p, t(zh, eng), |ui| {
+                            run = ui
+                                .add_enabled(
+                                    !self.probe_busy,
+                                    egui::Button::new(t("测试连接", "Test")),
+                                )
+                                .clicked();
+                        });
+                        if run {
+                            self.probe(role);
+                        }
+                        self.probe_message(ui, p, role);
+                    }
+                    if ui.button(t("配置服务", "Configure services")).clicked() {
+                        self.page(Page::Model);
+                    }
+                }
+                title(ui, p, t("运行状态", "Runtime"));
+                ui.label(self.asr_label());
+                let report = self.diagnostic_summary();
                 ui.monospace(&report);
                 if ui.button(t("复制诊断信息", "Copy diagnostics")).clicked() {
                     ui.ctx().copy_text(report);
@@ -850,6 +880,9 @@ impl Desk {
                 title(ui, p, t("窗口快捷键", "In-window keys"));
                 for (k, zh, eng) in [
                     ("F", "专注提词", "Focus"),
+                    ("/", "追问", "Follow-up"),
+                    ("Esc", "关闭面板", "Dismiss"),
+                    ("N", "演示下一句", "Next demo line"),
                     ("M", "我的麦克风", "Microphone"),
                     ("Space", "会议声音", "Meeting"),
                     ("T", "双语转写", "Translate"),
@@ -910,20 +943,9 @@ impl Desk {
                     p,
                     en,
                     &mut self.draft.realtime,
-                    &[
-                        (
-                            "fun-asr-realtime",
-                            "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
-                            "fun-asr-realtime",
-                        ),
-                        (
-                            "paraformer-realtime-v2",
-                            "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
-                            "paraformer-realtime-v2",
-                        ),
-                    ],
-                    false,
-                    self.demo,
+                    REALTIME_PRESETS,
+                    &self.cfg.realtime,
+                    (false, self.demo),
                 ) {
                     self.probe(0)
                 }
@@ -934,13 +956,33 @@ impl Desk {
                     p,
                     en,
                     &mut self.draft.segment,
-                    &[("MiMo ASR", "https://api.xiaomimimo.com/v1", "mimo-v2.5-asr")],
-                    false,
-                    self.demo,
+                    SEGMENT_PRESETS,
+                    &self.cfg.segment,
+                    (false, self.demo),
                 ) {
                     self.probe(0)
                 }
             }
+        }
+        if self.draft.backend == "local-realtime"
+            && self.draft.local_model == "paraformer-zh-streaming"
+        {
+            subtle(
+                ui,
+                p,
+                t("此模型只识别中文。", "This model recognizes Chinese only."),
+            );
+        } else if self.draft.backend == "local-realtime"
+            && self.draft.local_model == "moss-transcribe-diarize"
+        {
+            subtle(
+                ui,
+                p,
+                t(
+                    "实验模型，等一句说完后显示结果。",
+                    "Experimental. Displays final segments only.",
+                ),
+            );
         }
         if self.draft.backend.starts_with("local") && !self.demo {
             edit(ui, p, "Python", &mut self.draft.python, false);
@@ -976,298 +1018,6 @@ impl Desk {
 }
 
 impl Desk {
-    pub fn popup(&mut self, ui: &mut Ui, p: Palette, same: bool) {
-        let item = self.menu.unwrap();
-        let anchor = match item {
-            Menu::Sessions => pos2(18., 50.),
-            Menu::More => pos2(ui.max_rect().right() - 239., 46.),
-            Menu::Opacity => pos2(ui.max_rect().right() - 302., 46.),
-            Menu::Privacy => pos2(ui.max_rect().right() - 315., 49.),
-            Menu::History => pos2(ui.max_rect().right() - 340., 100.),
-            _ => pos2(
-                (ui.max_rect().right() * 0.4).max(128.),
-                (ui.max_rect().bottom() - 288.).max(45.),
-            ),
-        };
-        let ctx = ui.ctx().clone();
-        let mut dismiss = false;
-        let popup = egui::Area::new(egui::Id::new(("menu", item as u8)))
-            .order(Order::Foreground)
-            .fixed_pos(anchor)
-            .movable(false);
-        let pop = popup.show(&ctx, |ui| {
-            egui::Frame::popup(ui.style())
-                .fill(p.panel)
-                .corner_radius(12)
-                .inner_margin(10)
-                .show(ui, |ui| {
-                    let width = match item {
-                        Menu::History => 290.,
-                        Menu::Opacity | Menu::Privacy => 259.,
-                        _ => 201.,
-                    };
-                    ui.set_width(width);
-                    ui.spacing_mut().item_spacing.y = 2.;
-                    egui::ScrollArea::vertical()
-                        .max_height(ctx.screen_rect().height() - anchor.y - 33.)
-                        .show(ui, |ui| {
-                            dismiss = self.menu_body(ui, p, item, width);
-                        });
-                });
-        });
-        if dismiss || same && pop.response.clicked_elsewhere() {
-            self.menu = None
-        }
-    }
-    fn menu_body(&mut self, ui: &mut Ui, p: Palette, item: Menu, width: f32) -> bool {
-        let ctx = ui.ctx().clone();
-        let en = self.cfg.ui_en;
-        let t = |a, b| label(en, a, b);
-        let mut dismiss = false;
-        let action = |ui: &mut Ui, name: &str, hot: &str| {
-            let (rect, resp) = ui.allocate_exact_size(vec2(width, 29.), Sense::click());
-            if resp.hovered() || resp.has_focus() {
-                ui.painter().rect_filled(rect, 6, p.pill);
-            }
-            text(ui, rect.shrink2(vec2(8., 0.)), name, font(13.), p.text);
-            if !hot.is_empty() {
-                ui.painter().text(
-                    rect.right_center() - vec2(8., 0.),
-                    Align2::RIGHT_CENTER,
-                    hot,
-                    font(12.),
-                    p.dim,
-                );
-            }
-            resp.clicked()
-        };
-        match item {
-            Menu::Privacy => {
-                title(ui, p, t("隐身模式", "Capture protection"));
-                let state = match self.protected {
-                    _ if self.demo => t("演示未启用", "Demo only"),
-                    Some(true) => t("已开启", "On"),
-                    Some(false) => t("已关闭", "Off"),
-                    None => t("无法确认", "Unknown"),
-                };
-                row(ui, p, t("当前窗口", "This window"), |ui| {
-                    ui.label(RichText::new(state).color(if self.protected == Some(true) {
-                        p.accent
-                    } else {
-                        p.text
-                    }));
-                });
-                ui.separator();
-                let mut next = self.cfg.stealth;
-                toggle(
-                    ui,
-                    p,
-                    t("下次启动开启隐身", "Protect on next launch"),
-                    &mut next,
-                );
-                if next != self.cfg.stealth {
-                    let mut cfg = self.cfg.clone();
-                    cfg.stealth = next;
-                    self.save_cfg(cfg);
-                }
-                ui.add_space(4.);
-                subtle(
-                    ui,
-                    p,
-                    if self.demo {
-                        t(
-                            "仅预览开关。演示窗口仍可被共享或录制。",
-                            "Preview only. The demo can still be recorded.",
-                        )
-                    } else if self.protection_warning() {
-                        t(
-                            "保护状态与启动设置不符，请暂停共享并检查。",
-                            "Unexpected protection state. Pause sharing and check.",
-                        )
-                    } else if self.launch_protection != self.cfg.stealth {
-                        t(
-                            "完整退出并重启后生效。当前窗口状态未变。",
-                            "Quit and reopen to apply. This window is unchanged.",
-                        )
-                    } else {
-                        t(
-                            "共享前请从接收端核对效果。",
-                            "Check the receiver’s view before sharing.",
-                        )
-                    },
-                );
-                ui.add_space(6.);
-            }
-            Menu::Opacity => {
-                let old = self.cfg.alpha;
-                slider(ui, p, en, &mut self.cfg);
-                if old != self.cfg.alpha && ctx.input(|i| !i.pointer.primary_down()) {
-                    let _ = self.save_cfg(self.cfg.clone());
-                }
-                if !self.demo && ui.input(|i| i.pointer.any_released()) && self.cfg.save().is_err()
-                {
-                    self.note("未能保存透明度 · Save failed")
-                }
-            }
-            Menu::Size => {
-                for (v, zh, eng) in [
-                    (87, "小", "Small"),
-                    (100, "标准", "Standard"),
-                    (122, "大", "Large"),
-                ] {
-                    if action(ui, t(zh, eng), if v == self.cfg.scale { "✓" } else { "" }) {
-                        let mut c = self.cfg.clone();
-                        c.scale = v;
-                        self.save_cfg(c);
-                        dismiss = true
-                    }
-                }
-            }
-            Menu::History => {
-                title(ui, p, t("回答历史", "Previous answers"));
-                for (i, turn) in self.book.active().turns.iter().enumerate().rev() {
-                    if action(ui, &short(&turn.label, 19), "") {
-                        self.cursor = Some(i);
-                        self.scroll_answer = true;
-                        dismiss = true
-                    }
-                }
-            }
-            Menu::Sessions => {
-                if action(ui, t("新建会议", "New meeting"), "+") {
-                    self.add();
-                    dismiss = true
-                }
-                if action(ui, t("重命名", "Rename"), "") {
-                    self.rename = Some(self.book.active().name.clone());
-                    dismiss = true
-                }
-                if action(ui, t("导出转写与问答", "Export transcript & Q&A"), "TXT") {
-                    self.export();
-                    dismiss = true
-                }
-                if action(ui, t("删除当前会议", "Delete meeting"), "") {
-                    self.confirming = Some("delete");
-                    dismiss = true
-                }
-                if self.undo.is_some() && action(ui, t("撤销删除", "Undo delete"), "") {
-                    self.restore();
-                    dismiss = true
-                }
-                ui.separator();
-                for i in 0..self.book.sessions.len() {
-                    let s = &self.book.sessions[i];
-                    if action(
-                        ui,
-                        &short(&s.name, 13),
-                        if s.id == self.book.current_id {
-                            "✓"
-                        } else {
-                            ""
-                        },
-                    ) {
-                        self.change(i);
-                        dismiss = true;
-                        break;
-                    }
-                }
-            }
-            Menu::Add => {
-                for (zh, eng) in [
-                    ("总结本次会议", "Summarize this meeting"),
-                    ("列出行动项", "List next actions"),
-                ] {
-                    if action(ui, t(zh, eng), "") {
-                        self.ask("free", t(zh, eng).into());
-                        dismiss = true
-                    }
-                }
-                ui.separator();
-                if action(ui, t("截图提问", "Ask about a region"), "") {
-                    self.shot();
-                    dismiss = true
-                }
-                if action(ui, t("会议资料库", "Meeting library"), "") {
-                    self.page(Page::Files)
-                }
-                if action(ui, t("导入简历", "Import résumé"), "") {
-                    self.import("resume");
-                    dismiss = true
-                }
-                if action(ui, t("导入岗位说明", "Import job description"), "") {
-                    self.import("jd");
-                    dismiss = true
-                }
-                if action(ui, t("回答与模型", "Answer models"), "") {
-                    self.page(Page::Model)
-                }
-            }
-            Menu::More => {
-                if action(
-                    ui,
-                    t("持续回答", "Continuous answers"),
-                    if self.cfg.continuous { "✓" } else { "" },
-                ) {
-                    let mut c = self.cfg.clone();
-                    c.continuous = !c.continuous;
-                    self.save_cfg(c);
-                    dismiss = true
-                }
-                if action(ui, t("专注提词", "Focus mode"), "F") {
-                    self.focus = !self.focus;
-                    dismiss = true
-                }
-                if action(ui, t("双语转写", "Translate"), "T") {
-                    self.bilingual();
-                    dismiss = true
-                }
-                if action(ui, t("切换主题", "Switch theme"), "") {
-                    let mut c = self.cfg.clone();
-                    c.light = !c.light;
-                    c.system_theme = false;
-                    self.save_cfg(c);
-                    dismiss = true
-                }
-                if action(ui, t("回答历史", "Answer history"), "›") {
-                    self.menu = Some(Menu::History)
-                }
-                ui.separator();
-                if action(ui, t("截图提问", "Ask about a region"), "") {
-                    self.shot();
-                    dismiss = true
-                }
-                if action(ui, t("会议资料库", "Meeting library"), "") {
-                    self.page(Page::Files)
-                }
-                if action(ui, t("导出转写与问答", "Export meeting"), "TXT") {
-                    self.export();
-                    dismiss = true
-                }
-                if action(ui, t("清空转写", "Clear transcript"), "") {
-                    self.confirming = Some("transcript");
-                    dismiss = true
-                }
-                if action(ui, t("清空回答", "Clear answers"), "") {
-                    self.confirming = Some("answers");
-                    dismiss = true
-                }
-                ui.separator();
-                if action(ui, t("帮助与诊断", "Help & diagnostics"), "") {
-                    self.page(Page::Help)
-                }
-                if action(ui, t("设置", "Settings"), "Ctrl ,") {
-                    self.page(Page::Look)
-                }
-                if action(ui, t("隐藏窗口", "Hide window"), "H") {
-                    self.hide(&ctx, true)
-                }
-                if action(ui, t("退出", "Quit"), "") {
-                    self.quit(&ctx)
-                }
-            }
-        }
-        dismiss
-    }
     pub fn dialog(&mut self, ui: &mut Ui, p: Palette) {
         let ctx = ui.ctx().clone();
         let en = self.cfg.ui_en;
@@ -1318,5 +1068,38 @@ impl Desk {
                     }
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    #[test]
+    fn native_service_choices_track_the_original_catalog_by_role() {
+        use std::collections::BTreeSet;
+        let original = include_str!("../../shared/providerCatalog.ts");
+        let pattern =
+            regex::Regex::new(r"(?s)capability: '([^']+)'.*?baseUrl: '([^']*)'.*?model: '([^']*)'")
+                .unwrap();
+        let mut expected = BTreeSet::new();
+        for found in pattern.captures_iter(original) {
+            let (_, [role, url, model]) = found.extract();
+            if !url.is_empty() {
+                expected.insert((role, url, model));
+            }
+        }
+        let mut actual = BTreeSet::new();
+        for (role, choices) in [
+            ("text-llm", TEXT_PRESETS),
+            ("vision", VISION_PRESETS),
+            ("asr-realtime", REALTIME_PRESETS),
+            ("asr-segment", SEGMENT_PRESETS),
+        ] {
+            for &(_, url, model) in choices {
+                assert!(crate::setup::key_page(url).is_some());
+                actual.insert((role, url, model));
+            }
+        }
+        assert_eq!(expected, actual);
     }
 }

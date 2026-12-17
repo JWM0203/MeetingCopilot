@@ -132,6 +132,7 @@ impl Model {
         docs: &mut Documents,
         old_id: Option<&str>,
         current: &impl Fn() -> bool,
+        mut progress: impl FnMut(usize, usize),
     ) -> bool {
         let changed = old_id != Some(&self.id);
         let mut pending = docs
@@ -146,7 +147,9 @@ impl Model {
                 .infer(vec!["query: ok".into()], current, deadline())
                 .is_some();
         }
-        for batch in pending.chunks_mut(8) {
+        let total = pending.len();
+        progress(0, total);
+        for (i, batch) in pending.chunks_mut(8).enumerate() {
             let texts = batch
                 .iter()
                 .map(|c| format!("passage: {}", c.text))
@@ -157,6 +160,7 @@ impl Model {
             for (chunk, vector) in batch.iter_mut().zip(matrix) {
                 chunk.vector = vector;
             }
+            progress(i * 8 + batch.len(), total);
         }
         true
     }
@@ -188,7 +192,7 @@ mod tests {
                 chunks: chunks("会议 test"),
             },
         );
-        assert!(worker.index(&mut docs, None, &|| true));
+        assert!(worker.index(&mut docs, None, &|| true, |_, _| {}));
         let passage = &docs["sample.txt"].chunks[0].vector;
         let query = worker
             .query(

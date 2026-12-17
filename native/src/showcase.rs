@@ -74,6 +74,7 @@ pub fn reply(q: &str, en: bool, brief: bool) -> Turn {
 }
 pub fn sample(cfg: &mut Config, b: &mut Book) {
     cfg.setup = true;
+    cfg.hud = false;
     cfg.continuous = true;
     cfg.stealth = false;
     let s = b.edit();
@@ -91,28 +92,37 @@ pub fn sample(cfg: &mut Config, b: &mut Book) {
     }
     s.turns.push(reply(LINES[4].0, false, false));
 }
-pub fn backdrop(ui: &Ui, area: Rect) {
-    let mut m = egui::Mesh::default();
-    for (j, row) in [
-        [0x406474, 0x8c8d89, 0xe2ae87],
-        [0x2e505a, 0x506a74, 0x856f64],
-        [0x18363e, 0x21444c, 0x263e42],
-        [0x39545b, 0x829895, 0x426266],
-    ]
-    .iter()
-    .enumerate()
-    {
-        for (i, col) in row.iter().enumerate() {
-            let y = [0., 0.31, 0.61, 1.][j] * area.height();
-            m.colored_vertex(area.min + vec2(i as f32 * area.width() * 0.5, y), rgb(*col));
-            if i < 2 && j < 3 {
-                let k = (j * 3 + i) as u32;
-                m.add_triangle(k, k + 1, k + 3);
-                m.add_triangle(k + 1, k + 4, k + 3);
-            }
-        }
-    }
-    ui.painter().add(m);
+pub fn backdrop(ui: &Ui, area: Rect, blur: bool) {
+    // These assets are the prototype's empty backdrops, never screenshots of a user's desktop.
+    let scene = appearance::scene(ui.ctx());
+    let id = egui::Id::new(("demo-scene", scene, blur));
+    let texture = ui
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let bytes: &[u8] = match (scene, blur) {
+                (1, true) => include_bytes!("../demo/conference-blur.jpg"),
+                (1, false) => include_bytes!("../demo/conference.jpg"),
+                (2, true) => include_bytes!("../demo/document-blur.jpg"),
+                (2, false) => include_bytes!("../demo/document.jpg"),
+                (_, true) => include_bytes!("../demo/lake-blur.jpg"),
+                (_, false) => include_bytes!("../demo/lake.jpg"),
+            };
+            let img = image::load_from_memory(bytes)
+                .expect("embedded demo scene")
+                .to_rgb8();
+            let tex = ui.ctx().load_texture(
+                "demo-scene",
+                egui::ColorImage::from_rgb(
+                    [img.width() as usize, img.height() as usize],
+                    img.as_raw(),
+                ),
+                egui::TextureOptions::LINEAR,
+            );
+            ui.data_mut(|d| d.insert_temp(id, tex.clone()));
+            tex
+        });
+    ui.painter()
+        .image(texture.id(), area, r(0., 0., 1., 1.), Color32::WHITE);
 }
 pub struct Recording {
     dir: PathBuf,
@@ -221,6 +231,31 @@ impl Recording {
                     app.menu = Some(Menu::Opacity);
                 }
                 25..=30 => app.cfg.alpha = [40, 25, 15, 40, 75, 100][self.idx - 25],
+                31 => {
+                    app.cfg.alpha = 55;
+                    app.cfg.frost = false;
+                }
+                32 => {
+                    app.cfg.frost = true;
+                }
+                33 => {
+                    appearance::choose(ctx, 1);
+                    app.cfg.frost = false;
+                }
+                34 => app.cfg.frost = true,
+                35 => {
+                    appearance::choose(ctx, 2);
+                    app.cfg.frost = false;
+                }
+                36 => app.cfg.frost = true,
+                37 => {
+                    app.menu = None;
+                    appearance::choose(ctx, 0);
+                    app.page(Page::Plan);
+                }
+                38 => app.page(Page::Model),
+                39 => app.page(Page::Audio),
+                40 => app.page(Page::Review),
                 _ => ctx.send_viewport_cmd(Cmd::Close),
             }
         }

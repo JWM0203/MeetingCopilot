@@ -64,7 +64,7 @@ impl eframe::App for Desk {
             .show(ctx, |ui| {
                 let bounds = ui.max_rect();
                 if self.demo {
-                    showcase::backdrop(ui, bounds)
+                    showcase::backdrop(ui, bounds, blur)
                 }
                 ui.painter().rect_filled(
                     bounds,
@@ -81,12 +81,12 @@ impl eframe::App for Desk {
                 let h = bounds.height();
                 let tight = w <= 750. || h <= 465.;
                 let drawer = self.page.is_some();
-                let sheet_w = if tight { 338. } else { 377. };
+                let sheet_w = if tight { 338. } else { 374. };
                 let main_w = if drawer { w - sheet_w } else { w };
                 let th = if tight { 46. } else { 58. };
                 let main = r(0., 0., main_w, h);
                 let mut base = section(ui, "base", main);
-                if drawer || self.confirming.is_some() || self.rename.is_some() {
+                if self.confirming.is_some() || self.rename.is_some() {
                     base.disable()
                 }
                 self.header(&mut base, p, r(0., 0., main_w, th), tight, drawer);
@@ -117,11 +117,21 @@ impl eframe::App for Desk {
                     &mut base,
                     p,
                     r(left + (main_w - left - width) / 2., top, width, h - top),
-                    tight || main_w < 575.,
+                    tight || main_w < 490.,
                     drawer,
                 );
                 if drawer {
-                    self.settings(ui, p, r(main_w, 0., sheet_w, h), tight)
+                    ui.painter().rect_filled(main, 0, alpha(rgb(0x101618), 24));
+                    let shade = ui.interact(
+                        main,
+                        ui.id().with("sheet-backdrop"),
+                        Sense::click_and_drag(),
+                    );
+                    if shade.clicked() {
+                        self.close_page()
+                    } else {
+                        self.settings(ui, p, r(main_w, 0., sheet_w, h), tight)
+                    }
                 }
                 if self.menu.is_some() {
                     self.popup(ui, p, last_menu == self.menu)
@@ -160,13 +170,23 @@ impl eframe::App for Desk {
                     }
                 }
             });
-        ctx.request_repaint_after(Duration::from_millis(if self.hidden {
-            180
-        } else if self.inputs.iter().any(|i| i.active()) || !self.active.is_empty() {
-            65
-        } else {
-            190
-        }));
+        // Window input and tray commands wake the event loop independently.
+        // Poll slow background work without keeping an idle window animated.
+        let delay =
+            if self.active.is_empty() && !self.inputs.iter().any(|i| i.active() || i.stopping) {
+                if self.dirty != 0 || self.probe_busy || self.shot_busy || self.page.is_some() {
+                    200
+                } else {
+                    950
+                }
+            } else if self.hidden {
+                180
+            } else if !self.active.is_empty() {
+                65
+            } else {
+                100
+            };
+        ctx.request_repaint_after(Duration::from_millis(delay));
     }
 }
 impl Desk {
@@ -217,6 +237,9 @@ impl Desk {
         if !ctx.input(|i| i.focused) || self.hidden {
             return;
         }
+        if self.menu_keys(ctx) {
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.rename.take().is_some()
                 || self.confirming.take().is_some()
@@ -229,7 +252,11 @@ impl Desk {
             } else if ctx.wants_keyboard_input() {
                 ctx.memory_mut(|m| m.stop_text_input())
             } else if self.range.take().is_none() {
-                self.focus = false
+                if self.focus {
+                    self.focus = false
+                } else {
+                    self.return_to_speech()
+                }
             }
             return;
         }
@@ -238,14 +265,6 @@ impl Desk {
             || self.rename.is_some()
             || self.confirming.is_some()
         {
-            return;
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
-            self.toggle(Menu::More);
-            return;
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Comma)) {
-            self.page(Page::Look);
             return;
         }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::C)) {
@@ -302,11 +321,11 @@ impl Desk {
         wave(ui, pos2(if tight { 16. } else { 25. }, y), 5, 1., p.accent);
         let wide = w > 858.;
         if wide {
-            text(ui, r(57., 0., 142., h), "MeetingCopilot", bold(16.), p.fg);
-            line(ui, 199., y - 10., 199., y + 10., p.line)
+            text(ui, r(57., 0., 110., h), "MeetingCopilot", bold(13.8), p.fg);
+            line(ui, 172., y - 8., 172., y + 8., p.line)
         }
         let start = if wide {
-            211.
+            183.
         } else if tight {
             44.
         } else {
@@ -365,13 +384,15 @@ impl Desk {
             ) {
                 self.toggle(Menu::Opacity)
             }
-            centre(
-                ui,
-                r(x + 3., y - 16., 18., 32.),
-                "\u{e793}",
-                glyph(15.),
-                p.text,
-            );
+            let c = pos2(x + 12., y);
+            ui.painter().circle_stroke(c, 7., Stroke::new(1.25, p.text));
+            let points: Vec<_> = (0..=16)
+                .map(|i| {
+                    c + egui::Vec2::angled((i as f32 / 16. + 0.69) * std::f32::consts::PI) * 6.65
+                })
+                .collect();
+            ui.painter()
+                .add(egui::Shape::convex_polygon(points, p.text, Stroke::NONE));
             centre(
                 ui,
                 r(x + 21., y - 16., 34., 32.),
@@ -393,14 +414,14 @@ impl Desk {
             x -= 9.;
             line(ui, x, y - 10., x, y + 10., p.line);
             x -= btn + 8.;
-            let mic = self.inputs[1].active();
+            let mic = self.inputs[1].active() || self.inputs[1].switch_mic;
             if icon(
                 ui,
                 "mic",
                 r(x, y - 16., btn, 32.),
                 if mic { "\u{e720}" } else { "\u{ec54}" },
                 p,
-                mic,
+                false,
             ) {
                 self.capture(1)
             }
@@ -436,7 +457,7 @@ impl Desk {
                 FontId::monospace(14.),
                 p.text,
             );
-            if w > 910. || (!wide && w > 720.) {
+            if w > 940. {
                 x -= 72.;
                 let v = if self.demo {
                     1.
@@ -558,6 +579,16 @@ impl Desk {
     }
     pub fn bilingual(&mut self) {
         self.double = !self.double;
+        if self.demo {
+            for item in &mut self.book.edit().segments {
+                item.translation = if self.double {
+                    showcase::translation(item.id).into()
+                } else {
+                    String::new()
+                };
+            }
+            return;
+        }
         if self.double {
             if let Some(id) = self
                 .book
@@ -602,7 +633,7 @@ impl Desk {
         let (x, y, w, h) = (bounds.left(), bounds.top(), bounds.width(), bounds.height());
         let pad = if tight { 15. } else { 24. };
         let top = if tight { 44. } else { 64. };
-        let bottom = if tight { 37. } else { 54. };
+        let bottom = if tight { 37. } else { 60. };
         let hh = y + top / 2.;
         ui.painter().rect_filled(bounds, 0, alpha(p.base, 48));
         line(ui, w - 1., y, w - 1., y + h, p.line);
@@ -635,9 +666,9 @@ impl Desk {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(&mut sc, |ui| {
-                ui.spacing_mut().item_spacing.y = if tight { 4. } else { 7. };
-                let size = if tight { 13. } else { 15. };
-                let pad_y = if tight { 5. } else { 6. };
+                ui.spacing_mut().item_spacing.y = if tight { 4. } else { 14. };
+                let size = if tight { 13. } else { 14.75 };
+                let pad_y = if tight { 5. } else { 10. };
                 if self.book.active().segments.is_empty() {
                     ui.add_space(8.);
                     ui.horizontal(|ui| {
@@ -668,7 +699,7 @@ impl Desk {
                         egui::TextFormat {
                             font_id: font(size),
                             color: if selected { p.fg } else { p.text },
-                            line_height: Some(size * 1.61),
+                            line_height: Some(size * 1.67),
                             ..Default::default()
                         },
                     );
@@ -682,7 +713,7 @@ impl Desk {
                             w - 2. * pad - 4.,
                         )
                     });
-                    let body = if tight { 20. } else { 24. };
+                    let body = if tight { 20. } else { 25. };
                     let rh = pad_y * 2.
                         + body
                         + gal.size().y
@@ -760,7 +791,7 @@ impl Desk {
                             ui,
                             &format!("ask{}", entry.id),
                             r(w - pad - 50., yy - 2., 53., 23.),
-                            self.t("提词 ›", "Ask ›"),
+                            self.t("    提词", "   Ask"),
                             font(12.),
                             p.accent,
                             p,
@@ -768,6 +799,7 @@ impl Desk {
                         ) {
                             ask = Some((entry.id, entry.text.clone()))
                         }
+                        star(ui, pos2(w - pad - 41., yy + 9.), p.accent);
                     }
                     let origin = pos2(pad, yy + body);
                     let area = Rect::from_min_size(origin, vec2(w - pad * 2., gal.size().y));
@@ -916,14 +948,6 @@ impl Desk {
                 ) {
                     self.next_sample()
                 }
-            } else if self.cfg.hud {
-                text(
-                    ui,
-                    r(w - pad - 103., by - 13., 107., 26.),
-                    &format!("{} / {} ms", self.stats[0], self.stats[1]),
-                    font(12.),
-                    p.dim,
-                )
             } else if button(
                 ui,
                 "follow",
@@ -955,7 +979,9 @@ impl Desk {
         }
     }
     fn reading(&mut self, ui: &mut Ui, p: Palette, bounds: Rect, tight: bool, drawer: bool) {
-        let pad = if tight {
+        let pad = if drawer && !tight {
+            26.
+        } else if tight {
             17.
         } else if self.focus {
             42.
@@ -1038,7 +1064,22 @@ impl Desk {
                 self.save_cfg(cfg);
             }
         }
-        let bottom = if tight { 63. } else { 90. };
+        let hud = self.cfg.hud && !drawer;
+        let bottom = if tight { 63. } else { 84. } + if hud { 21. } else { 0. };
+        if hud
+            && button(
+                ui,
+                "hud",
+                r(x, bounds.bottom() - 29., w, 22.),
+                &self.hud_text(),
+                font(11.),
+                p.dim,
+                p,
+                false,
+            )
+        {
+            self.page(Page::Other)
+        }
         let mut reading = section(ui, "answer", r(x, y + off, w, h - off - bottom));
         egui::ScrollArea::vertical()
             .id_salt("reading")
@@ -1048,7 +1089,7 @@ impl Desk {
                     ui.scroll_to_cursor(Some(Align::TOP));
                     self.scroll_answer = false
                 }
-                ui.add_space(if tight { 5. } else { 17. });
+                ui.add_space(if tight { 5. } else { 26. });
                 let Some(turn) = self.shown().cloned() else {
                     ui.add_space(if tight { 8. } else { 36. });
                     paragraph(
@@ -1113,9 +1154,10 @@ impl Desk {
                             t,
                             0.,
                             egui::TextFormat {
-                                font_id: bold(sz * 1.28),
+                                font_id: bold(sz * 1.32),
+                                extra_letter_spacing: sz * 0.025,
                                 color: c,
-                                line_height: Some(sz * 1.97),
+                                line_height: Some(sz * 2.01),
                                 ..Default::default()
                             },
                         )
@@ -1131,8 +1173,8 @@ impl Desk {
                     ui.add(egui::Label::new(job).wrap().selectable(true));
                 }
                 if !self.view().brief && !body.is_empty() {
-                    ui.add_space(if tight { 3. } else { 9. });
-                    paragraph(ui, body, font(sz), p.text, 1.76);
+                    ui.add_space(if tight { 3. } else { 13. });
+                    paragraph(ui, body, font(sz), p.text, 1.84);
                 }
                 if !turn.error.is_empty() {
                     paragraph(ui, &turn.error, font(13.), rgb(0xe79875), 1.45);
@@ -1141,8 +1183,17 @@ impl Desk {
                     ui.collapsing(
                         format!("{} · {}", self.t("参考资料", "Sources"), turn.sources.len()),
                         |ui| {
-                            for v in &turn.sources {
-                                ui.label(v);
+                            if turn.source_details.is_empty() {
+                                for v in &turn.sources {
+                                    ui.label(v);
+                                }
+                            } else {
+                                for source in &turn.source_details {
+                                    ui.label(RichText::new(&source.path).color(p.accent));
+                                    if !source.excerpt.is_empty() {
+                                        ui.label(&source.excerpt);
+                                    }
+                                }
                             }
                         },
                     );
@@ -1165,7 +1216,11 @@ impl Desk {
                             if button(ui, label, rect, label, f, p.dim, p, false) {
                                 match action {
                                     0 => {
-                                        ui.ctx().copy_text(turn.text.clone());
+                                        ui.ctx().copy_text(if self.view().brief {
+                                            lead.to_owned()
+                                        } else {
+                                            turn.text.clone()
+                                        });
                                         self.note(self.t("已复制回答", "Copied"))
                                     }
                                     1 => self.retry(),
@@ -1175,6 +1230,13 @@ impl Desk {
                                         self.save_cfg(c);
                                         if self.demo {
                                             self.retry()
+                                        } else {
+                                            self.note(
+                                                self.t(
+                                                    "下次回答生效",
+                                                    "Applies to the next answer",
+                                                ),
+                                            )
                                         }
                                     }
                                     _ => self.toggle(Menu::Size),
@@ -1195,7 +1257,7 @@ impl Desk {
                     }
                 });
             });
-        let height = if tight { 40. } else { 53. };
+        let height = if tight { 40. } else { 52. };
         let iy = bounds.bottom() - bottom + 8.;
         let mid = iy + height / 2.;
         let entry = r(x, iy, w, height);

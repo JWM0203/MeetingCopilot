@@ -17,6 +17,8 @@ pub enum Page {
     Files,
     Other,
     Help,
+    Plan,
+    Review,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
@@ -38,6 +40,7 @@ pub struct Input {
     pub started: bool,
     pub info: String,
     pub stopping: bool,
+    pub switch_mic: bool,
     pub stamp: u64,
     pub origin: String,
 }
@@ -58,20 +61,28 @@ pub struct Desk {
     pub record: Option<showcase::Recording>,
     pub menu: Option<Menu>,
     pub page: Option<Page>,
+    pub guiding: bool,
     pub focus: bool,
     pub hidden: bool,
     pub inputs: [Input; 2],
+    pub previews: [crate::device_preview::Preview; 2],
+    pub latencies: VecDeque<u64>,
+    preview_mic: String,
     pub prompt: String,
     pub chosen: Option<u64>,
     pub range: Option<((u64, usize), (u64, usize))>,
     pub cursor: Option<usize>,
     pub double: bool,
+    pub draft_double: bool,
     pub notice: String,
     pub expires: u64,
     pub undo: Option<(usize, Session)>,
     pub rename: Option<String>,
     pub active: HashMap<String, Arc<AtomicBool>>,
     pub docs: Vec<String>,
+    pub scope_draft: Option<crate::files::ScopeDraft>,
+    pub indexing: bool,
+    pub file_seq: u64,
     pub library_info: String,
     pub devices: Vec<String>,
     pub dirty: u64,
@@ -81,6 +92,8 @@ pub struct Desk {
     pub auto: Option<(String, u64, u64)>,
     pub memo: HashMap<String, VecDeque<(String, String)>>,
     pub warm_at: u64,
+    last_prefix: String,
+    prefix_until: u64,
     pub new_prompt: bool,
     pub shot_busy: bool,
     pub confirming: Option<&'static str>,
@@ -141,6 +154,7 @@ impl Desk {
         let desktop = (!demo).then(|| platform::Desktop::new(hwnd, &cfg.toggle, &cfg.shot));
         let (tx, rx) = channel();
         let first = !cfg.setup;
+        let page = first.then(|| crate::setup::step(cfg.setup_step));
         let mut desk = Self {
             launch_protection: cfg.stealth,
             checked: None,
@@ -154,8 +168,12 @@ impl Desk {
             demo,
             record,
             menu: None,
-            page: first.then_some(Page::Model),
+            page,
+            guiding: first,
             inputs: Default::default(),
+            previews: Default::default(),
+            latencies: VecDeque::new(),
+            preview_mic: String::new(),
             focus: false,
             hidden: false,
             prompt: String::new(),
@@ -163,12 +181,16 @@ impl Desk {
             range: None,
             cursor: None,
             double: false,
+            draft_double: false,
             notice: String::new(),
             expires: 0,
             undo: None,
             rename: None,
             active: Default::default(),
             docs: vec![],
+            scope_draft: None,
+            indexing: false,
+            file_seq: 0,
             library_info: String::new(),
             devices: vec![],
             dirty: 0,
@@ -178,6 +200,8 @@ impl Desk {
             auto: None,
             memo: Default::default(),
             warm_at: 0,
+            last_prefix: String::new(),
+            prefix_until: 0,
             new_prompt: false,
             shot_busy: false,
             confirming: None,
@@ -197,8 +221,11 @@ impl Desk {
             desk.inputs[1].started = true;
             desk.chosen = Some(5)
         }
-        if !demo && !desk.cfg.root.is_empty() {
+        if !demo && desk.cfg.library_active() {
             desk.scan(false)
+        }
+        if page == Some(Page::Audio) {
+            desk.page(Page::Audio)
         }
         desk
     }
@@ -244,32 +271,67 @@ impl Desk {
             self.note("配置保存失败，已保留旧设置 · Save failed");
             return false;
         }
+        // The inline answer controls do not go through the settings sheet.
+        let refresh =
+            self.page.is_none() && (c.english != self.cfg.english || c.brief != self.cfg.brief);
         self.cfg = c;
+        if refresh {
+            self.warm();
+        }
         true
     }
     pub fn page(&mut self, p: Page) {
+        if p == Page::Plan {
+            self.guiding = true;
+        } else if !crate::setup::PAGES.contains(&p) {
+            self.guiding = false;
+        }
+        if self.page == Some(Page::Audio) && p != Page::Audio {
+            self.previews = Default::default();
+        }
+        if self.page == Some(Page::Files) && p != Page::Files {
+            self.file_seq += 1;
+        }
         if self.page.is_none() {
+            self.draft_double = self.double;
             self.draft = self.cfg.clone()
         }
         self.menu = None;
         self.page = Some(p);
         self.settings_message.clear();
         if p == Page::Audio && !self.demo {
+            self.preview_mic = self.draft.mic.clone();
             self.devices = asr::devices()
         }
     }
     pub fn close_page(&mut self) {
+        self.previews = Default::default();
+        self.scope_draft = None;
+        self.file_seq += 1;
         self.checked = None;
         self.probe_seq += 1;
         self.probe_busy = false;
         self.page = None;
+        self.guiding = false;
         self.draft = self.cfg.clone();
         self.settings_message.clear();
     }
     pub fn apply(&mut self) {
+        self.save_step(true)
+    }
+    pub fn save_step(&mut self, complete: bool) {
+        if !self.scope_valid() {
+            self.page(Page::Files);
+            self.note(self.t(
+                "请选择至少一份有效资料或放弃范围修改。",
+                "Select a document or discard scope changes.",
+            ));
+            return;
+        }
         let old = self.cfg.clone();
         let mut cfg = self.draft.normalized();
-        cfg.setup = true;
+        cfg.setup = complete;
+        cfg.setup_step = if complete { 0 } else { self.step_index() };
         if cfg.toggle.eq_ignore_ascii_case(&cfg.shot) && !cfg.toggle.is_empty() {
             self.note("快捷键重复 · Shortcut conflict");
             return;
@@ -290,31 +352,46 @@ impl Desk {
             self.desktop.take();
             self.desktop = Some(platform::Desktop::new(self.hwnd, &cfg.toggle, &cfg.shot));
         }
-        if old.root != cfg.root {
-            if !self.demo {
-                ai::disable()
-            }
-            self.docs.clear();
-            self.index_seq += 1;
-            self.library_info.clear();
-            for item in &mut self.book.sessions {
-                item.rag = false;
-                item.paths.clear()
-            }
-            self.mark();
-            if !cfg.root.is_empty() {
-                self.scan(false)
-            }
+        if old.root != cfg.root || old.library_enabled != cfg.library_enabled {
+            self.library_changed(old.root != cfg.root)
+        } else if old.python != cfg.python && cfg.library_active() {
+            self.scan(false);
+        }
+        if old.text != cfg.text || old.vision_mode != cfg.vision_mode {
+            self.last_prefix.clear();
+            self.prefix_until = 0;
         }
         for i in 0..2 {
-            if !old.same_route(&cfg, i == 1) && self.inputs[i].active() {
-                self.capture(i);
-                self.note("输入配置已更改，请手动重新开启 · Restart input to apply")
+            if old.same_route(&cfg, i == 1) {
+                continue;
             }
+            self.inputs[i].switch_mic = false;
+            if self.inputs[i].active() {
+                // Preserve an explicit device change on an already-live mic.
+                // Never restart after an ASR route change or a failed stream.
+                let switch = i == 1 && old.same_route(&cfg, false) && self.inputs[i].started;
+                self.capture(i);
+                if switch && self.demo {
+                    self.capture(i);
+                } else if switch {
+                    self.inputs[i].switch_mic = true;
+                    self.note(self.t("正在切换麦克风…", "Switching microphone…"));
+                } else {
+                    self.note("输入配置已更改，请手动重新开启 · Restart input to apply")
+                }
+            }
+        }
+        self.save_scope();
+        self.warm();
+        if self.draft_double != self.double {
+            self.bilingual();
         }
         self.close_page()
     }
     pub fn capture(&mut self, i: usize) {
+        if std::mem::take(&mut self.inputs[i].switch_mic) {
+            return;
+        }
         if self.quitting && !self.inputs[i].active() {
             return;
         }
@@ -327,6 +404,9 @@ impl Desk {
                 "Save audio and ASR changes before starting.",
             ));
             return;
+        }
+        if !self.inputs[i].active() {
+            self.previews = Default::default();
         }
         let inp = &mut self.inputs[i];
         if inp.active() {
@@ -376,25 +456,31 @@ impl Desk {
                 });
                 if i == 0 {
                     self.begin = now();
-                    self.warm()
                 }
             }
             Err(e) => self.note(e),
         }
     }
     pub fn warm(&mut self) {
-        if self.demo || self.cfg.text.key.is_empty() || self.cfg.vision_mode {
+        self.warm_at = 0;
+        if self.demo || !self.inputs[0].started || !self.cfg.text.ready() || self.cfg.vision_mode {
             return;
         }
-        let s = self.book.active();
-        if s.resume_text.is_empty() && s.jd_text.is_empty() {
+        let prefix = ai::stable_prefix(&self.cfg, self.book.active());
+        let stamp = now();
+        if self.last_prefix == prefix && self.prefix_until > stamp {
+            self.warm_at = self.prefix_until;
             return;
         }
-        self.warm_at = now() + 240_000;
-        let (cfg, s) = (self.cfg.clone(), s.clone());
-        thread::spawn(move || ai::warm(&cfg, &s));
+        self.last_prefix = prefix.clone();
+        self.prefix_until = stamp + 240_000;
+        self.warm_at = self.prefix_until;
+        let cfg = self.cfg.clone();
+        thread::spawn(move || ai::warm_prefix(&cfg, &prefix));
     }
     pub fn change(&mut self, i: usize) {
+        self.inputs[1].switch_mic = false;
+        self.scope_draft = None;
         self.book.current_id = self.book.sessions[i].id.clone();
         self.chosen = None;
         self.range = None;
@@ -488,7 +574,7 @@ impl Desk {
             return;
         };
         if self.demo {
-            self.book.sessions[index].turns.push(showcase::reply(
+            self.book.sessions[index].append_turn(showcase::reply(
                 &q,
                 self.cfg.english,
                 self.cfg.brief,
@@ -518,9 +604,19 @@ impl Desk {
         }
         let cfg = self.cfg.clone();
         let session = self.book.sessions[index].clone();
+        if matches!(kind.as_str(), "segment" | "continuous")
+            && !cfg.vision_mode
+            && sid == self.book.current_id
+        {
+            self.last_prefix = ai::stable_prefix(&cfg, &session);
+            self.prefix_until = now() + 240_000;
+            if self.inputs[0].started {
+                self.warm_at = self.prefix_until;
+            }
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         self.active.insert(id.clone(), cancel.clone());
-        self.book.sessions[index].turns.push(Turn {
+        self.book.sessions[index].append_turn(Turn {
             id: id.clone(),
             label: q.clone(),
             status: "streaming".into(),
@@ -534,7 +630,7 @@ impl Desk {
         self.mark();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let result = ai::answer(
+            let result = ai::answer_detailed(
                 &cfg,
                 &session,
                 &kind,
@@ -552,7 +648,7 @@ impl Desk {
                     &tx,
                     match result {
                         Ok((text, sources)) => {
-                            json!({"kind":"answer","id":id,"sid":sid,"text":text,"sources":sources})
+                            json!({"kind":"answer","id":id,"sid":sid,"text":text,"sources":source_paths(&sources),"details":sources})
                         }
                         Err(m) => json!({"kind":"error","id":id,"sid":sid,"error":m}),
                     },
@@ -595,7 +691,7 @@ impl Desk {
         if line.translating {
             return;
         }
-        if !line.translation.is_empty() {
+        if self.demo && !line.translation.is_empty() {
             line.translation.clear();
             self.mark();
             return;
@@ -611,15 +707,17 @@ impl Desk {
         }
         line.translating = true;
         let original = line.text.clone();
-        let (cfg, session, tx) = (
-            self.cfg.clone(),
-            self.book.active().clone(),
-            self.tx.clone(),
-        );
+        // No meeting documents or conversation history enter a translation job.
+        let cfg = Config {
+            text: self.cfg.text.clone(),
+            ..Default::default()
+        };
+        let sid = self.book.current_id.clone();
+        let tx = self.tx.clone();
         thread::spawn(move || {
             let r = ai::answer(
                 &cfg,
-                &session,
+                &Session::default(),
                 "translate",
                 &original,
                 None,
@@ -628,25 +726,42 @@ impl Desk {
             );
             enqueue(
                 &tx,
-                json!({"kind":"translation","sid":session.id,"id":id,"original":original,"text":r.map(|v|v.0).unwrap_or_default()}),
+                json!({"kind":"translation","sid":sid,"id":id,"original":original,"text":r.map(|v|v.0).unwrap_or_default()}),
             )
         });
     }
     pub fn scan(&mut self, rebuild: bool) {
-        if self.demo || self.cfg.root.is_empty() {
+        if self.demo || !self.cfg.library_active() {
             return;
         }
         self.index_seq += 1;
+        self.indexing = true;
+        let generation = ai::reserve_index();
         let (tx, cfg, seq) = (self.tx.clone(), self.cfg.clone(), self.index_seq);
         self.library_info = "正在索引… · Indexing".into();
         thread::spawn(move || {
-            let result = ai::index(&cfg, rebuild);
+            let mut last = 0;
+            let result = ai::index_with_progress(
+                &cfg,
+                rebuild,
+                generation,
+                |phase, done, total, path| {
+                    let stamp = now();
+                    if done <= 1 || done == total || stamp.saturating_sub(last) > 120 {
+                        enqueue(
+                            &tx,
+                            json!({"kind":"index_progress","seq":seq,"phase":phase,"done":done,"total":total,"path":path}),
+                        );
+                        last = stamp;
+                    }
+                },
+            );
             let (dense, skipped) = ai::index_status();
             enqueue(
                 &tx,
                 match result {
                     Ok(docs) => {
-                        json!({"kind":"index","seq":seq,"docs":docs,"dense":dense,"skipped":skipped})
+                        json!({"kind":"index","seq":seq,"docs":docs,"dense":dense,"skipped":skipped,"chunks":ai::chunk_count()})
                     }
                     Err(e) => json!({"kind":"index","seq":seq,"error":e}),
                 },
@@ -670,7 +785,7 @@ impl Desk {
             };
             enqueue(
                 &tx,
-                json!({"kind":"probe","seq":seq,"message":result.unwrap_or_else(|e|e)}),
+                json!({"kind":"probe","seq":seq,"ok":result.is_ok(),"message":result.unwrap_or_else(|e|e)}),
             )
         });
     }
@@ -683,22 +798,23 @@ impl Desk {
             self.book.current_id.clone(),
             slot.to_owned(),
         );
+        self.file_seq += 1;
+        let seq = self.file_seq;
         thread::spawn(move || {
             let dialog = rfd::FileDialog::new();
             if slot == "root" {
                 if let Some(p) = dialog.pick_folder() {
-                    enqueue(&tx, json!({"kind":"root","path":p}))
+                    enqueue(&tx, json!({"kind":"root","path":p,"seq":seq}))
                 }
             } else if slot == "sessions" {
                 if let Some(p) = dialog.add_filter("MeetingCopilot", &["json"]).pick_file() {
                     match std::fs::read(p).and_then(|b| Book::parse(&b)) {
-                        Ok(mut old) => {
-                            for s in &mut old.sessions {
-                                s.id = uid();
-                                s.rag = false;
-                                s.paths.clear()
-                            }
-                            enqueue(&tx, json!({"kind":"migrate","sessions":old.sessions}))
+                        Ok(old) => {
+                            let old = old.into_import();
+                            enqueue(
+                                &tx,
+                                json!({"kind":"migrate","sessions":old.sessions,"current":old.current_id}),
+                            )
                         }
                         Err(_) => tell(&tx, "无法导入会话 · Invalid sessions file"),
                     }
@@ -710,7 +826,7 @@ impl Desk {
                 match ai::import(&path) {
                     Ok(text) if !text.trim().is_empty() => enqueue(
                         &tx,
-                        json!({"kind":"material","sid":sid,"slot":slot,"name":path.file_name().unwrap().to_string_lossy(),"text":text}),
+                        json!({"kind":"material","sid":sid,"slot":slot,"seq":seq,"name":path.file_name().unwrap_or_default().to_string_lossy(),"text":text}),
                     ),
                     _ => tell(&tx, "文档为空或无法读取 · No readable text"),
                 }
@@ -767,6 +883,10 @@ impl Desk {
     }
     pub fn poll(&mut self) {
         let t = now();
+        if self.page == Some(Page::Audio) && self.draft.mic != self.preview_mic {
+            self.preview_mic = self.draft.mic.clone();
+            self.previews[1] = Default::default();
+        }
         if !self.demo && t >= self.check_at {
             self.protected = platform::protected(self.hwnd);
             self.check_at = t + 2000;
@@ -804,6 +924,7 @@ impl Desk {
         for input in &mut self.inputs {
             let max_wait = if self.quitting { 60_000 } else { 6500 };
             if input.stopping && t > input.stamp + max_wait {
+                input.switch_mic = false;
                 input.stopping = false
             }
         }
@@ -817,23 +938,58 @@ impl Desk {
             "notice" => self.note(s(&v, "message")),
             "probe" if self.probe_seq == n(&v, "seq") => {
                 self.probe_busy = false;
+                if let Some((role, tested)) = &self.checked {
+                    let slot = tested.test_slot(*role);
+                    if self.draft.same_test(tested, slot) {
+                        self.draft.verdicts[slot] = Some(Verdict {
+                            ok: v["ok"] == true,
+                            at: now(),
+                        });
+                    }
+                }
                 self.settings_message = s(&v, "message")
             }
             "root" => {
-                if self.page == Some(Page::Files) {
-                    self.draft.root = s(&v, "path")
+                if self.page == Some(Page::Files) && n(&v, "seq") == self.file_seq {
+                    self.set_library(s(&v, "path"), self.cfg.library_enabled)
                 }
             }
             "migrate" => {
                 if let Ok(list) = serde_json::from_value::<Vec<Session>>(v["sessions"].clone()) {
-                    for item in list {
+                    for item in list.into_iter().rev() {
                         self.book.add(item)
                     }
-                    self.change(0);
+                    let selected = s(&v, "current");
+                    self.change(
+                        self.book
+                            .sessions
+                            .iter()
+                            .position(|item| item.id == selected)
+                            .unwrap_or(0),
+                    );
                     self.note("会话副本已导入 · Imported copies")
                 }
             }
+            "index_progress" if self.index_seq == n(&v, "seq") && self.indexing => {
+                let phase = match v["phase"].as_str() {
+                    Some("parsing") => self.t("解析文档", "Parsing"),
+                    Some("embedding") => self.t("本地向量化", "Embedding"),
+                    Some("packing") => self.t("整理索引", "Building index"),
+                    _ => self.t("扫描资料库", "Scanning"),
+                };
+                self.library_info = if n(&v, "total") > 0 {
+                    format!(
+                        "{phase} · {} / {}  {}",
+                        n(&v, "done"),
+                        n(&v, "total"),
+                        short(&s(&v, "path"), 36)
+                    )
+                } else {
+                    phase.to_owned()
+                };
+            }
             "index" if self.index_seq == n(&v, "seq") => {
+                self.indexing = false;
                 self.docs = serde_json::from_value(v["docs"].clone()).unwrap_or_default();
                 let mode = if v["dense"] == true {
                     "E5"
@@ -844,9 +1000,11 @@ impl Desk {
                     s(&v, "error")
                 } else {
                     format!(
-                        "{mode} · {} {} · {} {}",
+                        "{mode} · {} {} · {} {} · {} {}",
                         self.docs.len(),
                         self.t("份文档", "documents"),
+                        n(&v, "chunks"),
+                        self.t("个片段", "chunks"),
                         self.t("跳过", "Skipped"),
                         n(&v, "skipped")
                     )
@@ -868,6 +1026,13 @@ impl Desk {
                 }
             }
             "material" => {
+                if v["slot"] == "background" {
+                    if self.page == Some(Page::Files) && n(&v, "seq") == self.file_seq {
+                        self.draft.background_name = s(&v, "name");
+                        self.draft.background_text = text;
+                    }
+                    return;
+                }
                 if let Some(i) = index {
                     let sess = &mut self.book.sessions[i];
                     if v["slot"] == "jd" {
@@ -877,7 +1042,10 @@ impl Desk {
                         sess.resume_name = s(&v, "name");
                         sess.resume_text = text
                     }
-                    self.mark()
+                    self.mark();
+                    if self.book.current_id == sid {
+                        self.warm();
+                    }
                 }
             }
             "memo" => {
@@ -914,6 +1082,8 @@ impl Desk {
                         turn.text = text;
                         turn.sources =
                             serde_json::from_value(v["sources"].clone()).unwrap_or_default();
+                        turn.source_details =
+                            serde_json::from_value(v["details"].clone()).unwrap_or_default();
                         if turn.kind != "vision"
                             && turn.kind != "translate"
                             && !self.cfg.text.key.is_empty()
@@ -962,18 +1132,32 @@ impl Desk {
             }
             "capturing" if a.stream.is_some() => {
                 a.started = true;
-                a.info.clear()
+                a.info.clear();
+                if !me {
+                    self.warm();
+                }
             }
             "audioStatus" => a.info = s(&v, "message"),
             "audioError" | "audioStopped" => {
+                let switch = std::mem::take(&mut a.switch_mic)
+                    && me
+                    && a.stopping
+                    && kind == "audioStopped"
+                    && a.origin == self.book.current_id
+                    && !self.quitting;
                 a.stream.take();
                 a.started = false;
                 a.stopping = false;
                 a.level = 0.;
                 a.info.clear();
                 a.partial.clear();
+                if !me {
+                    self.warm_at = 0;
+                }
                 if kind == "audioError" {
                     self.note(s(&v, "message"))
+                } else if switch {
+                    self.capture(1);
                 }
             }
             "partial" if a.active() => a.partial = s(&v, "text"),
@@ -994,8 +1178,13 @@ impl Desk {
                     return;
                 };
                 self.stats = [t.saturating_sub(end), n(&v, "infer")];
+                self.latencies.push_back(self.stats[0]);
+                if self.latencies.len() > 200 {
+                    self.latencies.pop_front();
+                }
                 let id = session.push(Segment {
                     text,
+                    lang: s(&v, "lang"),
                     me,
                     start_ts: v["start"].as_u64().unwrap_or(end),
                     end_ts: end,
@@ -1037,6 +1226,201 @@ mod tests {
     use super::*;
     fn fixture() -> Desk {
         Desk::from_window(0, Config::default(), Book::default(), true, None)
+    }
+    #[test]
+    fn scope_must_be_explicit_and_cannot_expand_on_uncheck() {
+        use crate::files::ScopeDraft;
+        let mut d = fixture();
+        d.set_library("original".into(), true);
+        d.page(Page::Files);
+        d.docs = vec!["ready.md".into(), "b.md".into()];
+        d.scope_draft = Some(ScopeDraft {
+            enabled: true,
+            selected: true,
+            paths: vec!["missing.md".into()],
+        });
+        d.apply();
+        assert!(d.page == Some(Page::Files));
+        assert!(!d.book.active().rag);
+        d.scope_draft
+            .as_mut()
+            .unwrap()
+            .paths
+            .push("ready.md".into());
+        d.save_scope();
+        assert_eq!(d.book.active().paths, ["ready.md"]);
+        d.scope_draft = Some(ScopeDraft {
+            enabled: true,
+            selected: true,
+            paths: vec![],
+        });
+        assert!(!d.scope_valid());
+        d.save_scope();
+        assert!(d.book.active().selected_only);
+        assert_eq!(d.book.active().paths, ["ready.md"]);
+        d.close_page();
+        assert!(d.scope_draft.is_none());
+        d.scope_draft = Some(ScopeDraft {
+            enabled: true,
+            selected: false,
+            paths: vec![],
+        });
+        d.save_scope();
+        assert!(d.book.active().rag && !d.book.active().selected_only);
+        assert!(d.book.active().paths.is_empty());
+    }
+    #[test]
+    fn disabling_preserves_scopes_and_cancels_work_root_change_resets_even_undo() {
+        let mut d = fixture();
+        d.set_library("first".into(), true);
+        let sid = d.book.current_id.clone();
+        let id = d.book.active().turns[0].id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        d.active.insert(id.clone(), cancel.clone());
+        let meeting = d.book.edit();
+        meeting.rag = true;
+        meeting.selected_only = true;
+        meeting.paths = vec!["only.txt".into()];
+        let previous = d.index_seq;
+        d.set_library("first".into(), false);
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(d.cfg.root == "first" && !d.cfg.library_active());
+        assert!(d.book.active().rag);
+        assert_eq!(d.book.active().paths, ["only.txt"]);
+        d.event(json!({"kind":"answer","sid":sid,"id":id,"text":"late private data"}));
+        d.event(json!({"kind":"index","seq":previous,"docs":["stale.txt"]}));
+        assert_eq!(d.book.active().turns[0].status, "error");
+        assert!(d.docs.is_empty());
+        d.set_library("first".into(), true);
+        assert_eq!(d.book.active().paths, ["only.txt"]);
+        d.clear("delete");
+        d.set_library("second".into(), true);
+        d.restore();
+        assert!(!d.book.active().rag);
+        assert!(d.book.active().paths.is_empty());
+        assert_eq!(d.book.current_id, sid);
+    }
+    #[test]
+    fn copied_health_report_omits_user_fields() {
+        let mut d = fixture();
+        d.cfg.backend = "cloud".into();
+        d.cfg.segment.model = "private model".into();
+        d.cfg.segment.key = "private key".into();
+        d.inputs[1].info = "private error".into();
+        d.docs = vec!["private.md".into()];
+        assert!(!d.diagnostic_summary().contains("private"));
+        d.cfg.backend = "private backend".into();
+        assert!(!d.diagnostic_summary().contains("private"));
+    }
+    #[test]
+    fn connection_results_are_scoped_and_never_resurrect_a_replaced_key() {
+        let mut d = fixture();
+        d.page(Page::Model);
+        d.draft.backend = "cloud-realtime".into();
+        d.checked = Some((0, d.draft.clone()));
+        d.event(json!({"kind":"probe","seq":0,"ok":true}));
+        assert!(d.draft.verdicts[3].unwrap().ok);
+        d.checked = Some((1, d.draft.clone()));
+        d.draft.text.key = "new-key".into();
+        d.event(json!({"kind":"probe","seq":0,"ok":true}));
+        assert!(d.draft.verdicts[1].is_none());
+        d.apply();
+        let mut saved: Config =
+            serde_json::from_value(serde_json::to_value(&d.cfg).unwrap()).unwrap();
+        assert!(saved.verdicts[3].unwrap().ok);
+        saved.realtime.model = "replacement".into();
+        saved.invalidate_tests(&d.cfg);
+        assert!(saved.verdicts[3].is_none());
+    }
+    #[test]
+    fn bilingual_changes_wait_for_save_and_automatic_answers_reset_on_restart() {
+        let mut d = fixture();
+        d.page(Page::Audio);
+        d.draft_double = true;
+        d.close_page();
+        assert!(!d.double);
+        d.page(Page::Model);
+        assert!(!d.draft_double);
+        d.draft_double = true;
+        d.draft.continuous = true;
+        d.apply();
+        assert!(d.double && d.cfg.continuous);
+        let restored: Config =
+            serde_json::from_value(serde_json::to_value(&d.cfg).unwrap()).unwrap();
+        assert!(!restored.continuous);
+        assert!(Config::default().hud);
+    }
+    #[test]
+    fn answer_history_keeps_the_latest_two_hundred_turns() {
+        let mut d = fixture();
+        for i in 1..=205 {
+            d.ask("free", format!("q{i}"));
+        }
+        let turns = &d.book.active().turns;
+        assert_eq!(turns.len(), 200);
+        assert_eq!(turns[0].label, "q6");
+        assert_eq!(turns.last().unwrap().label, "q205");
+    }
+    #[test]
+    fn final_samples_are_bounded_and_stale_file_dialog_does_not_overwrite_root() {
+        let mut d = fixture();
+        for _ in 0..206 {
+            d.event(json!({"kind":"segment","text":"ok","seq":0,"start":now(),"end":now()}));
+        }
+        assert_eq!(d.latencies.len(), 200);
+        d.event(json!({"kind":"segment","text":"late","seq":999,"end":0}));
+        assert!(d.latencies.iter().all(|&n| n < 10000));
+        d.page(Page::Files);
+        let old = d.file_seq;
+        d.close_page();
+        d.page(Page::Files);
+        d.event(json!({"kind":"root","path":"stale","seq":old}));
+        assert!(d.cfg.root.is_empty());
+    }
+    #[test]
+    fn prewarm_uses_existing_prefix_deadline_and_only_meeting_audio() {
+        let mut d = fixture();
+        d.cfg.text.key = "dummy".into();
+        d.cfg.text.url = "http://127.0.0.1:1/v1".into();
+        d.last_prefix = ai::stable_prefix(&d.cfg, d.book.active());
+        d.prefix_until = now() + 60_000;
+        d.demo = false;
+        d.warm();
+        let same = d.warm_at;
+        d.inputs[0].started = false;
+        d.warm();
+        d.demo = true;
+        assert_eq!(same, d.prefix_until);
+        assert_eq!(d.warm_at, 0);
+    }
+    #[test]
+    fn only_an_explicit_device_switch_can_reopen_a_live_microphone() {
+        let mut d = fixture();
+        d.page(Page::Audio);
+        d.draft.mic = "other".into();
+        d.apply();
+        assert!(d.inputs[1].active());
+        d.page(Page::Audio);
+        d.draft.backend = "cloud".into();
+        d.apply();
+        assert!(!d.inputs[1].active() && !d.inputs[1].switch_mic);
+        for action in 0..5 {
+            d.inputs[1] = Input {
+                switch_mic: true,
+                stopping: true,
+                origin: d.book.current_id.clone(),
+                ..Default::default()
+            };
+            match action {
+                0 => d.event(json!({"kind":"audioError","me":true,"seq":0})),
+                1 => d.capture(1),
+                2 => d.add(),
+                3 => d.poll(),
+                _ => {}
+            }
+            d.event(json!({"kind":"audioStopped","me":true,"seq":0}));
+            assert_eq!(d.inputs[1].active(), action == 4);
+        }
     }
     #[test]
     fn pending_asr_change_can_stop_but_cannot_start_saved_cloud() {

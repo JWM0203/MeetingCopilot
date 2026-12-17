@@ -5,10 +5,15 @@ use eframe::egui::{
 };
 use meeting_copilot_native::{ai, asr, data::*, platform};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+mod appearance;
 mod desk;
+mod device_preview;
+mod files;
+mod menu;
 mod paint;
 mod render;
 mod settings;
+mod setup;
 mod showcase;
 use desk::{Desk, Menu, Page};
 use paint::*;

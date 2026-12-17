@@ -187,8 +187,7 @@ async fn send(
         builder = builder.proxy(proxy);
     }
     let client = builder.build().map_err(transport)?;
-    let key = e.key.trim().trim_matches(['"', '\'']).trim();
-    let key = key.strip_prefix("Bearer ").unwrap_or(key).trim();
+    let key = crate::data::sanitize_key(&e.key);
     if key.is_empty() {
         return Err("请填写密钥 · Missing key".into());
     }

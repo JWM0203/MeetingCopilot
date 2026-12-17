@@ -56,6 +56,11 @@ impl Endpoint {
             .any(|s| s.trim().is_empty())
     }
 }
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
+pub struct Verdict {
+    pub at: u64,
+    pub ok: bool,
+}
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -70,6 +75,9 @@ pub struct Config {
     pub mic: String,
     pub python: String,
     pub root: String,
+    pub library_enabled: bool,
+    pub background_name: String,
+    pub background_text: String,
     pub english: bool,
     pub brief: bool,
     pub light: bool,
@@ -83,8 +91,13 @@ pub struct Config {
     pub shot: String,
     pub launch: bool,
     pub hud: bool,
+    // Never resume automatic paid requests after a fresh launch.
+    #[serde(skip)]
     pub continuous: bool,
     pub setup: bool,
+    pub setup_step: usize,
+    pub plan: String,
+    pub verdicts: [Option<Verdict>; 6],
 }
 impl Default for Config {
     fn default() -> Self {
@@ -103,6 +116,9 @@ impl Default for Config {
             mic: String::new(),
             python: String::new(),
             root: String::new(),
+            library_enabled: false,
+            background_name: String::new(),
+            background_text: String::new(),
             english: false,
             brief: false,
             light: false,
@@ -115,9 +131,12 @@ impl Default for Config {
             toggle: "Ctrl+B".into(),
             shot: "Ctrl+Shift+S".into(),
             launch: false,
-            hud: false,
+            hud: true,
             continuous: false,
             setup: false,
+            setup_step: 0,
+            plan: String::new(),
+            verdicts: [None; 6],
         }
     }
 }
@@ -126,6 +145,7 @@ impl Default for Config {
 pub struct Segment {
     pub id: u64,
     pub text: String,
+    pub lang: String,
     pub me: bool,
     pub start_ts: u64,
     pub end_ts: u64,
@@ -134,6 +154,26 @@ pub struct Segment {
     pub e2e_ms: u64,
     #[serde(skip)]
     pub translating: bool,
+}
+#[derive(Default, Clone, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SourceRef {
+    #[serde(rename = "relativePath", alias = "path")]
+    pub path: String,
+    pub name: String,
+    pub document_id: String,
+    pub chunk_id: String,
+    pub score: f64,
+    pub excerpt: String,
+}
+pub fn source_paths(details: &[SourceRef]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for item in details {
+        if !paths.contains(&item.path) {
+            paths.push(item.path.clone());
+        }
+    }
+    paths
 }
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -145,6 +185,8 @@ pub struct Turn {
     pub text: String,
     pub error: String,
     pub sources: Vec<String>,
+    #[serde(rename = "sourceDetails", skip_serializing_if = "Vec::is_empty")]
+    pub source_details: Vec<SourceRef>,
 }
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -162,8 +204,15 @@ pub struct Session {
     pub memo: String,
     pub rag: bool,
     pub paths: Vec<String>,
+    /// Distinguish an empty restricted selection from explicit "all documents".
+    pub selected_only: bool,
 }
 impl Session {
+    pub fn append_turn(&mut self, turn: Turn) {
+        self.turns.push(turn);
+        let excess = self.turns.len().saturating_sub(200);
+        self.turns.drain(..excess);
+    }
     pub fn new(name: &str) -> Self {
         Self {
             id: uid(),
@@ -197,6 +246,9 @@ impl Session {
                 last.end_ts = s.end_ts;
                 last.e2e_ms = s.e2e_ms;
                 last.infer_ms = s.infer_ms;
+                if !s.lang.is_empty() {
+                    last.lang = s.lang;
+                }
                 return last.id;
             }
         }
@@ -281,6 +333,18 @@ impl Book {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
                     p["id"] = json!(i + 1);
+                    // Legacy ASR timings were floating point and could include
+                    // negative inferred latency from clocks with different epochs.
+                    for key in ["startTs", "endTs", "inferMs", "e2eMs"] {
+                        if let Some(value) = p.get_mut(key) {
+                            if !value.is_u64() {
+                                *value = json!(value.as_f64().unwrap_or(0.).round().max(0.) as u64);
+                            }
+                        }
+                    }
+                    if p["lang"].is_null() {
+                        p["lang"] = json!("");
+                    }
                     if p["speaker"].is_string() {
                         p["me"] = json!(p["speaker"] == "me")
                     }
@@ -291,15 +355,21 @@ impl Book {
                     if !t.is_object() {
                         return Err(io::ErrorKind::InvalidData.into());
                     }
+                    let mut details = Vec::new();
                     if let Some(refs) = t.get_mut("sources").and_then(Value::as_array_mut) {
                         for r in refs {
                             if r.is_object() {
-                                *r = json!(r["relativePath"]
-                                    .as_str()
-                                    .or(r["name"].as_str())
-                                    .unwrap_or(""))
+                                let mut detail: SourceRef = serde_json::from_value(r.clone())?;
+                                if detail.path.is_empty() {
+                                    detail.path = detail.name.clone();
+                                }
+                                *r = json!(detail.path);
+                                details.push(detail);
                             }
                         }
+                    }
+                    if !details.is_empty() {
+                        t["sourceDetails"] = json!(details);
                     }
                     if t["status"] == "streaming" {
                         t["status"] = json!("error");
@@ -312,11 +382,19 @@ impl Book {
                 s.resume_text = v["kbText"].as_str().unwrap_or_default().into();
                 s.resume_name = v["kbName"].as_str().unwrap_or_default().into()
             }
+            if !s.resume_text.is_empty() && s.resume_name.is_empty() {
+                s.resume_name = "Résumé".into();
+            }
+            if !s.jd_text.is_empty() && s.jd_name.is_empty() {
+                s.jd_name = "JD".into();
+            }
             if v["ragScope"].is_object() {
                 s.rag = v["ragScope"]["enabled"] == true;
-                s.paths = serde_json::from_value(v["ragScope"]["includePaths"].clone())
-                    .unwrap_or_default()
+                if let Some(paths) = v["ragScope"].get("includePaths") {
+                    s.paths = serde_json::from_value(paths.clone())?;
+                }
             }
+            s.selected_only |= !s.paths.is_empty();
             if s.id.is_empty() || sessions.iter().any(|a: &Session| a.id == s.id) {
                 s.id = uid()
             }
@@ -334,6 +412,23 @@ impl Book {
             sessions,
             current_id,
         })
+    }
+    /// Give imported copies independent identifiers. Retain the user's selection
+    /// but require a new opt-in before any excerpts can leave this profile.
+    pub fn into_import(mut self) -> Self {
+        for s in &mut self.sessions {
+            if s.id == self.current_id {
+                self.current_id = uid();
+                s.id = self.current_id.clone();
+            } else {
+                s.id = uid();
+            }
+            s.rag = false;
+            for t in &mut s.turns {
+                t.id = uid();
+            }
+        }
+        self
     }
     pub fn load() -> io::Result<Self> {
         match fs::read(home().join("sessions.json")) {
@@ -356,6 +451,39 @@ fn atomic(path: &Path, content: &[u8]) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 impl Config {
+    pub fn test_slot(&self, role: usize) -> usize {
+        match role {
+            1 | 2 => role,
+            _ => match self.backend.as_str() {
+                "cloud" => 0,
+                "cloud-realtime" => 3,
+                "local" => 4,
+                _ => 5,
+            },
+        }
+    }
+    pub fn same_test(&self, other: &Config, slot: usize) -> bool {
+        match slot {
+            1 => self.text == other.text,
+            2 => self.vision == other.vision,
+            _ if self.language != other.language => false,
+            0 => self.segment == other.segment,
+            3 => self.realtime == other.realtime,
+            4 => self.python == other.python,
+            5 => self.python == other.python && self.local_model == other.local_model,
+            _ => false,
+        }
+    }
+    pub fn invalidate_tests(&mut self, before: &Config) {
+        for slot in 0..self.verdicts.len() {
+            if !self.same_test(before, slot) {
+                self.verdicts[slot] = None;
+            }
+        }
+    }
+    pub fn library_active(&self) -> bool {
+        self.library_enabled && !self.root.trim().is_empty()
+    }
     pub fn normalized(&self) -> Self {
         let mut cfg = self.clone();
         for e in [
@@ -364,10 +492,7 @@ impl Config {
             &mut cfg.realtime,
             &mut cfg.segment,
         ] {
-            e.key = e.key.trim().trim_matches(['"', '\'']).trim().to_owned();
-            if let Some(k) = e.key.strip_prefix("Bearer ") {
-                e.key = k.trim().to_owned()
-            }
+            e.key = sanitize_key(&e.key).to_owned();
             e.url = e.url.trim().trim_end_matches('/').to_owned();
             e.model = e.model.trim().to_owned();
         }
@@ -388,12 +513,20 @@ impl Config {
         match fs::read(home().join("settings.dpapi")) {
             Ok(cipher) => {
                 let plain = crate::platform::crypt(&cipher, false)?;
-                let mut c: Self = serde_json::from_slice(&plain)?;
+                let raw: Value = serde_json::from_slice(&plain)?;
+                let legacy = raw.get("libraryEnabled").is_none();
+                let mut c: Self = serde_json::from_value(raw)?;
+                if legacy {
+                    c.library_enabled = !c.root.is_empty();
+                }
                 c.alpha = c.alpha.clamp(15, 100);
                 c.scale = c.scale.clamp(80, 130);
                 Ok(c)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self {
+                ui_en: crate::platform::prefer_english(),
+                ..Default::default()
+            }),
             Err(e) => Err(e),
         }
     }
@@ -402,9 +535,98 @@ impl Config {
         atomic(&home().join("settings.dpapi"), &encrypted)
     }
 }
+
+/// Remove only paired outer delimiters and authentication header prefixes.
+pub fn sanitize_key(mut value: &str) -> &str {
+    for _ in 0..8 {
+        let prior = value;
+        value = value.trim();
+        for (start, end) in [
+            ('"', '"'),
+            ('\'', '\''),
+            ('\x60', '\x60'),
+            ('“', '”'),
+            ('‘', '’'),
+        ] {
+            if let Some(inner) = value.strip_prefix(start).and_then(|v| v.strip_suffix(end)) {
+                if !inner.is_empty() && !inner.contains(end) {
+                    value = inner;
+                }
+                break;
+            }
+        }
+        if value
+            .get(..6)
+            .is_some_and(|v| v.eq_ignore_ascii_case("bearer"))
+            && value[6..].starts_with([' ', '\t'])
+        {
+            value = value[6..].trim_start_matches([' ', '\t']);
+        }
+        if prior == value {
+            break;
+        }
+    }
+    value
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pasted_key_hygiene_matches_the_legacy_slots() {
+        assert_eq!(sanitize_key(" \n “  bEaReR\t'example' ” \r\n"), "example");
+        assert_eq!(sanitize_key(r#""a"+"b""#), r#""a"+"b""#);
+        assert_eq!(sanitize_key("'abc"), "'abc");
+        assert_eq!(sanitize_key("bearer1"), "bearer1");
+        assert_eq!(sanitize_key("中文"), "中文");
+        let mut c = Config::default();
+        for ep in [&mut c.text, &mut c.vision, &mut c.segment, &mut c.realtime] {
+            ep.key = "Bearer\t\x60example\x60".into();
+        }
+        let c = c.normalized();
+        for ep in [&c.text, &c.vision, &c.segment, &c.realtime] {
+            assert_eq!(ep.key, "example");
+        }
+    }
+    #[test]
+    fn imported_sessions_preserve_order_details_and_selection_without_auto_sharing() {
+        let file = json!({"currentId":"two","sessions":[{"id":"one","name":"first"},{"id":"two","name":"second","titled":true,
+            "segments":[{"speaker":"me","lang":"en","text":"test","startTs":41.9,"endTs":90,"e2eMs":-3,"inferMs":7.5}],
+            "turns":[{"id":"old","kind":"free","label":"q","status":"done","text":"ok","sources":[
+                {"relativePath":"资料/note.md","name":"note.md","documentId":"abc","chunkId":"abc:0:1","score":0.02,"excerpt":"not exported"}
+            ]}],"kbText":"private","ragScope":{"enabled":true,"includePaths":["资料/note.md"]}}]});
+        let source = serde_json::to_vec(&file).unwrap();
+        let copy = Book::parse(&source).unwrap().into_import();
+        assert_eq!(copy.index(), 1);
+        assert_eq!(copy.sessions[0].name, "first");
+        let active = copy.active();
+        assert_ne!(active.id, "two");
+        assert_ne!(active.turns[0].id, "old");
+        assert!(active.titled && !active.rag && active.selected_only);
+        assert_eq!(active.paths, ["资料/note.md"]);
+        assert_eq!(active.resume_text, "private");
+        assert!(!active.resume_name.is_empty());
+        assert_eq!(active.segments[0].lang, "en");
+        assert_eq!(
+            (
+                active.segments[0].start_ts,
+                active.segments[0].infer_ms,
+                active.segments[0].e2e_ms
+            ),
+            (42, 8, 0)
+        );
+        let roundtrip = Book::parse(&serde_json::to_vec(&copy).unwrap()).unwrap();
+        let detail = &roundtrip.active().turns[0].source_details[0];
+        assert_eq!(detail.path, "资料/note.md");
+        assert_eq!(detail.chunk_id, "abc:0:1");
+        assert_eq!(detail.excerpt, "not exported");
+        assert!(!active.export().contains("not exported"));
+        assert!(!active.export().contains("private"));
+        assert!(Book::parse(&source).unwrap().active().rag);
+        assert!(Book::parse(
+            br#"{"sessions":[{"ragScope":{"enabled":true,"includePaths":false}}]}"#
+        )
+        .is_err());
+    }
     #[test]
     fn minimal_legacy_book() {
         let b=Book::parse(br#"{"sessions":[{"id":"old","name":"Untitled","turns":[{"text":"hi","status":"done"}]}],"currentId":null}"#).unwrap();

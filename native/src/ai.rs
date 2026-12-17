@@ -15,7 +15,7 @@ mod retrieval;
 #[path = "ai/tests.rs"]
 mod tests;
 
-use crate::data::{Config, Session};
+use crate::data::{source_paths, Config, Session, SourceRef};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use client::{check, complete, Kind};
 use prompts::message;
@@ -23,7 +23,7 @@ use serde_json::json;
 use std::{sync::atomic::AtomicBool, time::Instant};
 
 pub use documents::import;
-pub use library::{disable, index, index_status};
+pub use library::{chunk_count, disable, index, index_status, index_with_progress, reserve_index};
 pub use prompts::likely_question;
 
 pub fn answer(
@@ -35,6 +35,19 @@ pub fn answer(
     cancel: &AtomicBool,
     delta: impl FnMut(&str),
 ) -> Result<(String, Vec<String>), String> {
+    answer_detailed(cfg, s, mode, q, image, cancel, delta)
+        .map(|(text, refs)| (text, source_paths(&refs)))
+}
+
+pub fn answer_detailed(
+    cfg: &Config,
+    s: &Session,
+    mode: &str,
+    q: &str,
+    image: Option<&str>,
+    cancel: &AtomicBool,
+    delta: impl FnMut(&str),
+) -> Result<(String, Vec<SourceRef>), String> {
     check(cancel)?;
     match (mode, image) {
         ("vision", Some(url))
@@ -72,13 +85,16 @@ pub fn memo(cfg: &Config, old: &str, q: &str, a: &str) -> Result<String, String>
 }
 
 pub fn warm(cfg: &Config, s: &Session) {
+    warm_prefix(cfg, &stable_prefix(cfg, s))
+}
+pub fn stable_prefix(cfg: &Config, s: &Session) -> String {
+    prompts::prefix(cfg, s)
+}
+pub fn warm_prefix(cfg: &Config, prefix: &str) {
     if cfg.vision_mode || !cfg.text.ready() {
         return;
     }
-    let messages = vec![
-        message("system", &prompts::prefix(cfg, s)),
-        message("user", "ok"),
-    ];
+    let messages = vec![message("system", prefix), message("user", "ok")];
     let _ = complete(
         &cfg.text,
         messages,

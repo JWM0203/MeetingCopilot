@@ -16,6 +16,16 @@ pub use desktop::Desktop;
 mod region;
 pub use region::select_region;
 
+pub fn prefer_english() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // PRIMARYLANGID strips the sublanguage (e.g. zh-CN and zh-HK).
+    let lang = unsafe { GetUserDefaultUILanguage() };
+    lang != 0 && (lang & 0x03ff) != 4
+}
+
 pub fn protected(hwnd: isize) -> Option<bool> {
     let mut affinity = 0;
     if hwnd == 0 || unsafe { GetWindowDisplayAffinity(hwnd as HWND, &mut affinity) } == 0 {
