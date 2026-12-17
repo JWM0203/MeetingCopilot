@@ -1,6 +1,22 @@
 // AppKit smoke test. Append to Bridge.swift in a temporary main.swift, then
 // compile with Audio.swift and Protection.swift. Requires an interactive login, no device access.
 import OpenGL.GL3
+import AVFoundation
+
+// Browsing and refreshing settings must leave microphone authorization alone.
+let beforeAudioList=AVCaptureDevice.authorizationStatus(for:.audio)
+var foundDevices=[Int](repeating:0,count:2)
+for input in [false,true] {
+    var count=0
+    deviceNames(input,&count) {ptr,name in
+        let label=String(cString:name)
+        precondition(!label.isEmpty && label != "MeetingCopilot Internal Tap")
+        ptr.assumingMemoryBound(to:Int.self).pointee += 1
+    }
+    foundDevices[input ? 1 : 0]=count
+}
+precondition(beforeAudioList==AVCaptureDevice.authorizationStatus(for:.audio))
+print("metadata-only device counts",foundDevices,"mic authorization unchanged",beforeAudioList.rawValue)
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
 let window = NSWindow(contentRect:NSRect(x:0,y:0,width:320,height:200),

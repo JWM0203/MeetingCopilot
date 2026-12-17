@@ -14,6 +14,36 @@ private func stringProperty(_ device:AudioObjectID,_ selector:AudioObjectPropert
     guard AudioObjectGetPropertyData(device,&addr,0,nil,&size,&value)==noErr else{return nil}
     return value?.takeRetainedValue() as String?
 }
+// CPAL 0.15 probes formats by enabling a HAL input unit even on its output
+// enumeration path. Reading device properties does not need an I/O unit.
+private func audioDevices(_ inputs:Bool)->[(AudioObjectID,String)] {
+    let system=AudioObjectID(kAudioObjectSystemObject)
+    var addr=property(system,kAudioHardwarePropertyDevices)
+    var size:UInt32=0
+    let stride=MemoryLayout<AudioObjectID>.stride
+    guard AudioObjectGetPropertyDataSize(system,&addr,0,nil,&size)==noErr,
+          size>0,Int(size)%stride==0 else{return []}
+    var ids=[AudioObjectID](repeating:0,count:Int(size)/stride)
+    guard AudioObjectGetPropertyData(system,&addr,0,nil,&size,&ids)==noErr else{return []}
+    let scope=inputs ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput
+    return ids.prefix(Int(size)/stride).compactMap { id in
+        var streams=property(id,kAudioDevicePropertyStreams,scope)
+        var n:UInt32=0
+        guard AudioObjectGetPropertyDataSize(id,&streams,0,nil,&n)==noErr,n>0,
+              let name=stringProperty(id,kAudioObjectPropertyName)?.trimmingCharacters(in:.whitespacesAndNewlines),
+              !name.isEmpty,name != "MeetingCopilot Internal Tap" else{return nil}
+        return (id,name)
+    }
+}
+public typealias DeviceNameSink = @convention(c) (UnsafeMutableRawPointer,UnsafePointer<CChar>)->Void
+@_cdecl("mc_device_names")
+public func deviceNames(_ inputs:Bool,_ context:UnsafeMutableRawPointer,_ receive:DeviceNameSink) {
+    autoreleasepool {
+        for (_,name) in audioDevices(inputs) {
+            name.withCString {receive(context,$0)}
+        }
+    }
+}
 private func outputUID(_ selected:String)->String? {
     let system=AudioObjectID(kAudioObjectSystemObject)
     var output=AudioObjectID(kAudioObjectUnknown)
@@ -22,19 +52,9 @@ private func outputUID(_ selected:String)->String? {
         var size=UInt32(MemoryLayout.size(ofValue:output))
         guard AudioObjectGetPropertyData(system,&addr,0,nil,&size,&output)==noErr else {return nil}
     } else {
-        var addr=property(system,kAudioHardwarePropertyDevices)
-        var size:UInt32=0
-        guard AudioObjectGetPropertyDataSize(system,&addr,0,nil,&size)==noErr else {return nil}
-        var ids=[AudioObjectID](repeating:0,count:Int(size)/MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system,&addr,0,nil,&size,&ids)==noErr else{return nil}
-        let candidates=ids.filter { id in
-            var streams=property(id,kAudioDevicePropertyStreams,kAudioObjectPropertyScopeOutput)
-            var n:UInt32=0
-            return AudioObjectGetPropertyDataSize(id,&streams,0,nil,&n)==noErr && n>0 &&
-                stringProperty(id,kAudioObjectPropertyName)?.trimmingCharacters(in:.whitespacesAndNewlines)==selected
-        }
+        let candidates=audioDevices(false).filter { $0.1 == selected }
         guard candidates.count==1 else {return nil}
-        output=candidates[0]
+        output=candidates[0].0
     }
     return stringProperty(output,kAudioDevicePropertyDeviceUID)
 }

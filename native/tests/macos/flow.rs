@@ -36,7 +36,8 @@ use std::time::Instant;
 static PASSED: AtomicBool = AtomicBool::new(false);
 struct Check {
     app: Desk,
-    start: Instant,
+    launch: Instant,
+    capture_start: Option<Instant>,
     peak: f32,
     stop: bool,
     done: Option<Instant>,
@@ -45,7 +46,23 @@ struct Check {
 impl eframe::App for Check {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.app.update(ctx, frame);
-        let elapsed = self.start.elapsed().as_secs();
+        // The first macOS permission dialog can outlast the entire test clip.
+        // Count playback time from the real capture event, not from app launch.
+        if self.capture_start.is_none() {
+            if self.app.inputs[0].started {
+                println!("QA_READY waited={}", self.launch.elapsed().as_secs());
+                self.capture_start = Some(Instant::now());
+            } else if !self.app.inputs[0].error.is_empty() || self.launch.elapsed().as_secs() >= 120
+            {
+                println!("QA_RESULT success=false capture_not_ready=true");
+                ctx.send_viewport_cmd(Cmd::Close);
+                return;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+                return;
+            }
+        }
+        let elapsed = self.capture_start.unwrap().elapsed().as_secs();
         self.peak = self.peak.max(self.app.inputs[0].level);
         if elapsed >= 11 && !self.stop {
             println!(
@@ -168,7 +185,8 @@ fn main() {
             app.capture(0);
             Ok(Box::new(Check {
                 app,
-                start: Instant::now(),
+                launch: Instant::now(),
+                capture_start: None,
                 peak: 0.0,
                 stop: false,
                 done: None,

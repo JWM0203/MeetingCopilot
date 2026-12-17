@@ -157,6 +157,12 @@ fn selected<T>(available: Vec<(String, T)>, requested: &str) -> Result<T, String
     }
 }
 
+#[cfg(target_os = "macos")]
+fn names(mic: bool) -> Vec<String> {
+    mac::device_names(mic)
+}
+
+#[cfg(windows)]
 fn names(mic: bool) -> Vec<String> {
     endpoints(mic)
         .unwrap_or_default()

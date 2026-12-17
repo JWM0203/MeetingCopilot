@@ -1,12 +1,29 @@
 //! Private Core Audio system taps share the PCM path with the microphone.
 use super::*;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 
 type Sink = unsafe extern "C" fn(*mut c_void, *const f32, usize, u32);
 unsafe extern "C" {
     fn mc_system_start(name: *const c_char, context: *mut c_void, sink: Sink) -> *mut c_void;
     fn mc_system_stop(handle: *mut c_void);
     fn mc_mic_allowed() -> bool;
+    fn mc_device_names(
+        mic: bool,
+        context: *mut c_void,
+        receive: unsafe extern "C" fn(*mut c_void, *const c_char),
+    );
+}
+pub(super) fn device_names(mic: bool) -> Vec<String> {
+    unsafe extern "C" fn collect(context: *mut c_void, name: *const c_char) {
+        // Swift iterates synchronously. Copy each borrowed UTF-8 name before returning.
+        let names = unsafe { &mut *context.cast::<Vec<String>>() };
+        if let Ok(name) = unsafe { CStr::from_ptr(name) }.to_str() {
+            names.push(name.to_owned());
+        }
+    }
+    let mut names = Vec::new();
+    unsafe { mc_device_names(mic, std::ptr::from_mut(&mut names).cast(), collect) };
+    names
 }
 pub(super) fn mic_allowed() -> bool {
     unsafe { mc_mic_allowed() }
@@ -100,6 +117,15 @@ pub(super) fn open_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_enumerate_names_without_internal_taps_or_empty_choices() {
+        for mic in [false, true] {
+            let list = super::super::names(mic);
+            assert!(list
+                .iter()
+                .all(|s| !s.trim().is_empty() && s != "MeetingCopilot Internal Tap"));
+        }
+    }
     #[test]
     fn system_callback_converts_to_speech_rate_without_accessing_a_device() {
         let (tx, rx) = mpsc::sync_channel(2);
