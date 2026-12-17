@@ -10,6 +10,33 @@ The Windows package was built from `00f72b1` on top of the tested Windows snapsh
 - The NSIS smoke test installed and reinstalled in an isolated directory, matched the portable payload, checked display affinity in both directions and after relaunch, then uninstalled while preserving a user-created sentinel. The packaged app exported 48 offline frames. See the [keyboard recording](shortcuts.gif) and [bilingual view](meeting.png).
 - Previous device, sharing and provider tests below refer to their respective earlier builds. This pass did not reopen live devices or send a new request to a model provider.
 
+## RC1 benchmark
+
+The [public Electron beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) Windows x64 setup file was 199,782,351 bytes. The RC1 setup file is 3,803,063 bytes, a 98.1% smaller download. The separate same-machine comparison below uses an already trimmed **local Electron beta.3 build** (`78f4b97`) and the packaged Windows RC1 (`00f72b1`). Their installers were 159,452,506 and 3,803,063 bytes. The unpacked application directories contained 665,221,796 and 11,201,347 bytes respectively. User data, Python environments and model weights are excluded.
+
+### Procedure
+
+1. Run each app separately on the same Windows 11 Pro x64 machine (build 22631) in a fresh test profile. Complete onboarding, disable shortcut bindings and leave capture protection on. Both windows measured 1175 × 700 at 55% opacity. No audio capture or local inference was running.
+2. Discard one warm-up per app, then run five pairs, alternating which app runs first. Start the timer before launching the process. Poll approximately every 8 ms for a visible top-level window owned by its PID and measuring at least 625 × 365. This measures window visibility, not readiness for input.
+3. Wait five seconds, then sample the process and recursive children ten times at 500 ms intervals using psutil. Sum each metric across the tree per sample. Take the median within each run and then the median across five runs per app. MiB means 1,048,576 bytes.
+
+| Pair | Client | Processes | USS (MiB) | Private bytes (MiB) | Working set (MiB) | Window visible (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Rust | 1 | 127.18 | 173.44 | 143.43 | 303 |
+| 1 | Electron | 5 | 152.44 | 317.93 | 412.62 | 276 |
+| 2 | Electron | 5 | 155.79 | 327.28 | 411.27 | 265 |
+| 2 | Rust | 1 | 123.12 | 170.76 | 139.40 | 271 |
+| 3 | Rust | 1 | 122.94 | 169.39 | 139.21 | 311 |
+| 3 | Electron | 5 | 152.93 | 311.07 | 410.08 | 263 |
+| 4 | Electron | 5 | 158.65 | 315.32 | 409.55 | 258 |
+| 4 | Rust | 1 | 122.88 | 170.03 | 139.14 | 261 |
+| 5 | Rust | 1 | 122.97 | 169.26 | 139.25 | 283 |
+| 5 | Electron | 5 | 156.24 | 319.06 | 415.72 | 251 |
+| **Median** | Electron | 5 | 155.79 | 317.93 | 411.27 | 263 |
+| **Median** | Rust | 1 | 122.97 | 170.03 | 139.25 | 283 |
+
+USS measures private resident memory. The median fell by 32.82 MiB (21.1%). Private bytes measure committed private memory, which can include nonresident pages. Summed working sets may count shared pages more than once. The native window appeared 20 ms later at the median. These measurements do not predict sustained meeting load, transcription latency or performance on macOS.
+
 ## Earlier Windows checks
 
 Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `codex/windows-native`. The Electron baseline is `8989e0e`, followed by the input and package fixes in `78f4b97`. The release channel still serves the existing client.

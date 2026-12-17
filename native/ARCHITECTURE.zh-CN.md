@@ -1,12 +1,25 @@
-# MeetingCopilot Windows 原生重建对照
+# MeetingCopilot 原生桌面架构
 
-**建议的发布目标是 Rust 桌面端，按需加载本地推理环境。** 云端用户只需 Windows 应用和自行配置的服务。Windows 主程序不依赖 Electron、WebView、Node 或常驻的 Python 进程。本地 FunASR、Paraformer、MOSS 和 Whisper 需要相应的模型文件与推理运行库。macOS 暂时沿用现有 Electron 版本。
+Windows 与 macOS 原生版共用 Rust 和 egui 界面。原来的 Electron 客户端仍保留在仓库中。原生安装包不包含 Chromium、Node.js、Python 运行时或模型权重。云端识别、翻译与回答由 Rust 直接请求配置的服务。选择本地识别或本地向量模型时，才需要另行安装相应的 Python 环境和模型。
+
+| 层次 | 实现 | 作用 |
+| --- | --- | --- |
+| 主窗口 | [会议状态](src/desk.rs)、[界面](src/render.rs)、[快捷键录入](src/shortcut_ui.rs) | 在同一窗口绘制转写、回答、设置和提示。后台任务把识别结果、译文和回答送回对应会议 |
+| 设备输入 | [音频输入](src/asr/input.rs)、[Mac 设备桥接](macos/Audio.swift) | Windows 通过 WASAPI 回环获取会议声音，Mac 通过 Core Audio 获取播放设备声音。麦克风独立启停，两路均可单独使用 |
+| 音频处理 | [麦克风处理](src/asr/processing.rs) | 使用系统播放信号作为回声参考，对麦克风执行回声消除、降噪、自动增益 |
+| 模型与服务 | [语音识别](src/asr.rs)、[本地进程](src/asr/local.rs)、[模型调用](src/ai.rs) | 支持云端流式、云端分段、本地实时、本地分段。选择本地转写后，开启翻译或回答仍可能向文字服务发送内容 |
+| 原生系统接口 | [Windows](src/platform.rs)、[macOS](src/platform/macos.rs)、[Swift 桥接](macos/Bridge.swift) | 快捷键、托盘或菜单栏、窗口保护、系统密钥管理。隐身效果取决于共享方式和接收端 |
+| 数据 | [配置与会议](src/data.rs) | Windows 通过 DPAPI 保护设置。Mac 用登录钥匙串管理加密密钥。会议记录仍是本地明文，请勿公开配置目录或真实会议材料 |
+
+[Windows 的体积和空闲内存对比](../docs/windows/native/VALIDATION.md) · [Mac 构建与验证范围](../docs/macos/native/README.zh-CN.md)
+
+## Windows 迁移目标与验收范围
 
 这是设计和验收范围。当前进展见[逐项功能核对](../docs/windows/native/PARITY.zh-CN.md)、[本机验证记录](../docs/windows/native/VALIDATION.md)与[网页和原生窗口对照](../docs/windows/native/comparison.png)。表中目标需要分别验收。
 
 ## 结构变化
 
-| 现有 Windows 版 | 新 Windows 版目标 | 要保留的行为 |
+| Electron 版 | Windows 原生版 | 要保留的行为 |
 |---|---|---|
 | Chromium 中的 React 页面 | Rust 原生窗口，窗口内绘制控件 | [定稿界面](../docs/prototypes/meeting-desk/index.html)、可调透明度、专注模式、中英文、紧凑窗口 |
 | 主进程、预加载脚本和消息桥 | 进程内带类型的事件，耗时操作交给后台任务 | 录音和推理不会卡住界面，关闭时清理子进程 |
@@ -46,11 +59,11 @@
 5. **资料和会话**。简历和岗位说明两个独立槽，TXT、MD、DOCX、PDF，本地资料库可关闭、重建、按会话选范围并查看来源。延迟返回不串会话。导出只含可见问答与转写，删除可撤销。旧档在副本上迁移验证，测试失败与回退，原档保持可用。
 6. **配置与分发**。首启向导、测试连接、密钥存储、诊断脱敏、开机启动、托盘、帮助和双语文档。原生版本独立数据目录。对比同机冷启动、半小时 CPU、内存、首字和末句延迟、安装包与解包大小。没有实测的数据不做性能承诺。
 
-## Git 与更新顺序
+## 源码与发行版本
 
-- 主线 `8989e0e` 保持原样。第一阶段修复 `78f4b97` 在 `codex/phase1-baseline`，原型 `704b1a8` 在 `codex/meeting-desk-ui`，ASR 视图补充为 `94cd0ec`。
-- 原生开发只在 `codex/windows-native`。按功能分提交，保持旧版可构建。迁移验证、测试记录、实际界面动图和双语 README 随候选版本交付。
-- 旧版稳定下载链接在验证完成前保持原样。发布前分别核对安装、升级、回退、真实设备、共享接收端和各模型结果。Windows 通过后再单独安排 macOS 原生重建。
+- [RC1 源码](https://github.com/JWM0203/MeetingCopilot/tree/native-v0.3.0-rc.1)整合了两个平台的代码。Windows 发行包来自 `00f72b1`，macOS 发行包来自 `a9d6f63`。两者均保留在这个标签的历史中。
+- [命令行部署](../README.zh-CN.md#从源码部署原生版)说明如何从同一个标签构建两个平台。旧版 Electron 仍可独立构建，两代客户端各自保存配置和历史记录。
+- [Windows 验证与性能数据](../docs/windows/native/VALIDATION.md#rc1-benchmark)和 [macOS 验证范围](../docs/macos/native/README.zh-CN.md)分别记录平台结果。公开下载体积与本机进程测试采用不同的 Electron 对照版本。
 
 ## 参考
 

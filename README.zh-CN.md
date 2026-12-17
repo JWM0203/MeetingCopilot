@@ -13,7 +13,7 @@
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[English](README.md) · [安装包](#选择安装包) · [快捷键](#直接按键设置快捷键) · [macOS](#macos-原生版) · [Windows](#windows-原生版) · [旧版下载](#下载) · [协议](#协议)
+[English](README.md) · [安装包](#选择安装包) · [架构与性能](#架构与性能) · [命令行部署](#从源码部署原生版) · [快捷键](#直接按键设置快捷键) · [macOS](#macos-原生版) · [Windows](#windows-原生版) · [旧版下载](#下载) · [协议](#协议)
 
 </div>
 
@@ -35,6 +35,76 @@
 | M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | 已检查 arm64 架构和临时签名，尚未在 M 芯片真机运行 |
 
 Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
+
+### 架构与性能
+
+**Windows x64 安装包从 [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) 的 190.53 MiB 减到 3.63 MiB，缩小 98.1％。** 原生包不再捆绑 Chromium 和 Node.js。本地模型与 Python 运行环境按需安装，体积另计。
+
+| 环节 | Electron 桌面版 | 原生桌面版 |
+| --- | --- | --- |
+| 窗口与交互 | Chromium 渲染 React 页面，主进程与页面通过 IPC 通信 | Rust 与 egui 直接绘制双栏窗口、设置和提示，耗时任务在后台处理 |
+| 收音 | 经浏览器媒体接口与 Web Audio 处理 | Windows 用 WASAPI 回环，Mac 用 Core Audio 采集播放声音。麦克风可单独启停，支持回声消除、降噪和自动增益 |
+| 识别与回答 | Electron 主进程、独立识别进程与本地模型进程协作 | Rust 负责云端 ASR、翻译、回答、资料检索和会话。Mac 通过 Swift 接入系统功能。可选的本地识别和向量推理使用 Python |
+
+下面用已经瘦身过的 Electron 0.2.0-beta.3 本机构建作为对照，和上面的公开发行版分别统计。
+
+| 同机 Windows 11 x64 测试 | Electron beta.3 | Rust RC1 | 变化 |
+| --- | ---: | ---: | ---: |
+| 安装包 | 152.07 MiB | 3.63 MiB | 减少 97.6％ |
+| 解包后的程序目录 | 634.40 MiB | 10.68 MiB | 减少 98.3％ |
+| 空闲进程数 | 5 | 1 | 少 4 个 |
+| 空闲独占物理内存（USS） | 155.79 MiB | 122.97 MiB | 减少 21.1％ |
+| 空闲私有提交量（Private Bytes） | 317.93 MiB | 170.03 MiB | 减少 46.5％ |
+| 进程树工作集合计 | 411.27 MiB | 139.25 MiB | 减少 66.1％ |
+| 启动到窗口可见 | 263 毫秒 | 283 毫秒 | 多 20 毫秒 |
+
+同一台电脑上，两版各预热一次，再交替运行五轮，表中取中位数。均开启窗口保护，未收音、未加载模型。工作集合计可能重复计算共享内存，比较实际独占内存请看 USS。此轮节省主要来自分发体积和空闲内存，窗口出现稍慢。没有测量长会负载、云端延迟或 Mac 性能。[逐轮数据与测量方法](docs/windows/native/VALIDATION.md#rc1-benchmark) · [架构与音频路径](native/ARCHITECTURE.zh-CN.md)
+
+### 从源码部署原生版
+
+以下命令固定到 RC1 发布标签。新建一个工作目录，按自己的平台运行一段即可。已在同版本仓库根目录的用户可以跳过 `git clone` 和 `cd`。首次构建会下载 Rust 依赖，运行前请退出其他原生版实例。云端方案无需 npm、Node.js 或 Python。
+
+#### Windows x64 · PowerShell 7
+
+准备 Git、[Rustup](https://rustup.rs/) 和 Visual Studio 2022 Build Tools，选择「使用 C++ 的桌面开发」并安装 Windows SDK。以下脚本先运行测试，再生成便携版并启动。
+
+```powershell
+git --version
+rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+$env:RUSTUP_TOOLCHAIN = '1.95.0-x86_64-pc-windows-msvc'
+rustc --version
+git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
+cd MeetingCopilot-rc1
+$dist = ./native/build-windows.ps1 -PortableOnly | Select-Object -Last 1
+& (Join-Path $dist 'portable/MeetingCopilot.exe')
+```
+
+再次启动时运行 `release/native/<时间戳>/portable/MeetingCopilot.exe`，保留同目录的 `tools` 文件夹。如需生成安装包，安装 NSIS 并将 `makensis.exe` 加入 PATH，运行 `./native/build-windows.ps1`。
+
+#### macOS 14.2 及以上 · 终端
+
+准备 [Rustup](https://rustup.rs/) 和兼容的 Apple Command Line Tools。缺少开发工具时先执行 `xcode-select --install` 并完成安装。以下命令构建当前 Mac 架构，编译 Swift 桥接库并打开生成的应用。
+
+```bash
+git --version
+xcrun swiftc --version
+rustup toolchain install 1.95.0 --profile minimal
+export RUSTUP_TOOLCHAIN=1.95.0
+export MACOSX_DEPLOYMENT_TARGET=14.2
+export CARGO_BUILD_JOBS=2
+export RUST_MIN_STACK=33554432
+git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
+cd MeetingCopilot-rc1
+set -o pipefail
+log=$(mktemp)
+cargo test --locked --manifest-path native/Cargo.toml && \
+  MC_OUTPUT="$PWD/release/native" bash native/build-macos.sh | tee "$log" && \
+  open "$(tail -n 1 "$log")/MeetingCopilot.app"
+```
+
+再次启动时打开 `release/native/<构建目录>/MeetingCopilot.app`。麦克风和系统音频权限分别授权。跨架构构建和钥匙串说明见 [Mac 指南](docs/macos/native/README.zh-CN.md)。
+
+**首次配置。** 在「设置 → 音频 → 语音识别」选择识别服务并填写自己的密钥，在「模型」选择翻译和回答服务。不要把密钥写进源码、命令行或提交到仓库。只看界面可在仓库根目录执行 `cargo run --locked --manifest-path native/Cargo.toml -- --demo`，使用虚构会议，不收音、不读取用户配置。
 
 ### 直接按键设置快捷键
 
@@ -137,17 +207,7 @@ Mac 版通过 Swift 连接菜单栏、钥匙串和 Core Audio。远程桌面中�
 
 选择本地转写后，回答、翻译、摘要、预热、截图和资料引用仍可能把相关内容发往已配置的服务。测试连接也可能计费。新版本把密钥配置和检索索引用 Windows DPAPI 加密。会话、导入材料和摘要保存在本机明文 `sessions.json` 中，导出的 TXT 只包含会议名称、转写、译文和问答。
 
-### 试用、迁移与回退
-
-在 Windows x64 上准备 Rust 的 MSVC 工具链、Visual Studio C++ 生成工具和 Windows SDK。在仓库根目录执行以下命令。
-
-```powershell
-cargo run --locked --manifest-path native/Cargo.toml -- --demo
-cargo test --locked --manifest-path native/Cargo.toml
-./native/build-windows.ps1 -PortableOnly
-```
-
-便携目录生成在 `release/native/<时间戳>/portable`。保留旁边的 `tools` 目录，运行 `MeetingCopilot.exe` 开始配置。构建安装版还需要 NSIS，去掉 `-PortableOnly` 即可。完整打包会生成 ZIP、安装程序和 SHA-256 校验文件，不会发布到远端。
+### 迁移与回退
 
 原生配置目录为 `%APPDATA%\MeetingCopilotNative`。从「设置 → 资料库 → 导入旧版会话副本」选择旧版的 `sessions.json`。密钥需重新填写，资料库目录和会议范围需重新选择。要回退，完整退出原生版后启动旧版即可。两边的新增会话不会自动同步。
 

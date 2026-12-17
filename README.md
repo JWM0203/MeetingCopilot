@@ -13,7 +13,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[简体中文](README.zh-CN.md) · [Packages](#choose-a-package) · [Shortcuts](#record-a-keyboard-shortcut) · [macOS](#native-macos-app) · [Windows](#native-windows-app) · [Legacy downloads](#download) · [License](#license)
+[简体中文](README.zh-CN.md) · [Packages](#choose-a-package) · [Performance](#architecture-and-performance) · [Build from source](#build-the-native-app-from-source) · [Shortcuts](#record-a-keyboard-shortcut) · [macOS](#native-macos-app) · [Windows](#native-windows-app) · [Legacy downloads](#download) · [License](#license)
 
 </div>
 
@@ -35,6 +35,76 @@ Follow the transcript and translation on the left. Select a line to get a sugges
 | Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | arm64 binaries and ad hoc signature checked. Hardware validation pending. |
 
 Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
+
+### Architecture and performance
+
+**The Windows x64 installer shrank 98.1%, from 190.53 MiB in [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) to 3.63 MiB.** The native packages omit Chromium and Node.js. Optional Python environments and local model weights require additional storage.
+
+| Component | Electron desktop | Native desktop |
+| --- | --- | --- |
+| Window and controls | Chromium renders React, with IPC to the main process | Rust and egui draw the workspace, settings and hints. Background workers handle slower operations. |
+| Audio | Browser media capture and Web Audio | WASAPI loopback on Windows and Core Audio on Mac. The microphone runs independently with echo cancellation, noise suppression and automatic gain control. |
+| Speech and replies | Electron coordinates a speech worker and local model processes | Rust handles cloud speech, translation, replies, retrieval and meetings. A Swift bridge connects macOS services. Optional local speech and embedding inference use Python. |
+
+The table uses a separate local baseline, the size-optimized Electron 0.2.0-beta.3 build.
+
+| Same Windows 11 x64 PC | Electron beta.3 | Rust RC1 | Change |
+| --- | ---: | ---: | ---: |
+| Installer | 152.07 MiB | 3.63 MiB | 97.6% smaller |
+| Unpacked app folder | 634.40 MiB | 10.68 MiB | 98.3% smaller |
+| Idle processes | 5 | 1 | 4 fewer |
+| Unique resident memory at idle (USS) | 155.79 MiB | 122.97 MiB | 21.1% lower |
+| Private bytes at idle | 317.93 MiB | 170.03 MiB | 46.5% lower |
+| Sum of process working sets at idle | 411.27 MiB | 139.25 MiB | 66.1% lower |
+| Launch to visible window | 263 ms | 283 ms | 20 ms longer |
+
+Each build ran once to warm up, then five times in alternating order. Values are medians with capture protection on, audio off and no models loaded. Summed working sets can double-count shared pages. Use USS to compare exclusive physical memory. The main gains were smaller downloads and lower idle memory. The window appeared slightly later. This test did not measure long meetings, provider latency or Mac performance. [Per-run results and method](docs/windows/native/VALIDATION.md#rc1-benchmark) · [Architecture and audio paths in Chinese](native/ARCHITECTURE.zh-CN.md)
+
+### Build the native app from source
+
+These commands check out the RC1 tag. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
+
+#### Windows x64 · PowerShell 7
+
+Install Git, [Rustup](https://rustup.rs/) and Visual Studio 2022 Build Tools with **Desktop development with C++** and the Windows SDK. The script runs tests, builds the portable package and starts it.
+
+```powershell
+git --version
+rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+$env:RUSTUP_TOOLCHAIN = '1.95.0-x86_64-pc-windows-msvc'
+rustc --version
+git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
+cd MeetingCopilot-rc1
+$dist = ./native/build-windows.ps1 -PortableOnly | Select-Object -Last 1
+& (Join-Path $dist 'portable/MeetingCopilot.exe')
+```
+
+For later launches, run `release/native/<timestamp>/portable/MeetingCopilot.exe` and keep the adjacent `tools` folder. For an installer, install NSIS, put `makensis.exe` on PATH and run `./native/build-windows.ps1`.
+
+#### macOS 14.2 or later · Terminal
+
+Install [Rustup](https://rustup.rs/) and compatible Apple Command Line Tools. If the developer tools are missing, run `xcode-select --install` and finish installation first. These commands target the current Mac, compile the Swift bridge and open the resulting app.
+
+```bash
+git --version
+xcrun swiftc --version
+rustup toolchain install 1.95.0 --profile minimal
+export RUSTUP_TOOLCHAIN=1.95.0
+export MACOSX_DEPLOYMENT_TARGET=14.2
+export CARGO_BUILD_JOBS=2
+export RUST_MIN_STACK=33554432
+git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
+cd MeetingCopilot-rc1
+set -o pipefail
+log=$(mktemp)
+cargo test --locked --manifest-path native/Cargo.toml && \
+  MC_OUTPUT="$PWD/release/native" bash native/build-macos.sh | tee "$log" && \
+  open "$(tail -n 1 "$log")/MeetingCopilot.app"
+```
+
+For later launches, open `release/native/<build folder>/MeetingCopilot.app`. Microphone and system audio permissions are separate. See the [Mac guide](docs/macos/native/README.md) for cross-compilation and Keychain details.
+
+**First launch.** Set up speech with your own key in **Settings → Audio → Speech recognition**. Choose a text provider in **Models** for translation and answers. Keep keys out of source code, shell commands and commits. To preview the interface, run `cargo run --locked --manifest-path native/Cargo.toml -- --demo` at the repository root. The demo uses fictional data without capturing audio or reading your settings.
 
 ### Record a keyboard shortcut
 
@@ -137,17 +207,7 @@ Rust handles the UI, WASAPI inputs, network requests, sessions, retrieval and Wi
 
 With local transcription selected, answers, translation, memory summaries, prompt warming, screenshots and retrieved excerpts can still send content to configured providers. Connection tests may incur charges. Windows DPAPI protects settings and the search index. The local `sessions.json` file contains readable transcripts, imported material and summaries. TXT export includes the meeting name, transcript, translations and Q&A.
 
-### Try it, import meetings or roll back
-
-Use Windows x64 with Rust's MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run these from the repository root.
-
-```powershell
-cargo run --locked --manifest-path native/Cargo.toml -- --demo
-cargo test --locked --manifest-path native/Cargo.toml
-./native/build-windows.ps1 -PortableOnly
-```
-
-Run `MeetingCopilot.exe` in `release/native/<timestamp>/portable` with its neighboring `tools` folder intact. To build the installer, install NSIS and omit `-PortableOnly`. The full build produces a ZIP, installer and SHA-256 file locally.
+### Import meetings or roll back
 
 The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
 
