@@ -112,7 +112,7 @@ impl Backend {
                 events.status("正在准备本地模型，首次可能需要下载 · Loading local model");
                 let host = Host::acquire(model, &python, stop)?;
                 if model == Model::Whisper {
-                    Engine::Whisper(host)
+                    Engine::Whisper(host, WhisperLanguage("zh"))
                 } else {
                     let ep = Endpoint::at(&format!("ws://127.0.0.1:{}", host.port), &id);
                     Engine::Realtime(
@@ -125,15 +125,31 @@ impl Backend {
     }
 }
 
+// The decoder process is shared but the language history belongs to a
+// single capture. A new microphone or loopback stream always starts clean.
+struct WhisperLanguage(&'static str);
+
+impl WhisperLanguage {
+    fn fixed(&self, requested: &str, partial: bool, samples: usize) -> Option<&'static str> {
+        language(requested).or_else(|| (partial || samples < 19_200).then_some(self.0))
+    }
+
+    fn observe(&mut self, fixed: Option<&str>, decoded: &str) {
+        if fixed.is_none() {
+            self.0 = language(decoded).unwrap_or(self.0);
+        }
+    }
+}
+
 enum Engine {
     Realtime(Box<Realtime>, Option<Arc<Host>>),
     Cloud(Cloud),
-    Whisper(Arc<Host>),
+    Whisper(Arc<Host>, WhisperLanguage),
 }
 impl Engine {
     fn status(&self, events: &Events) {
         match self {
-            Self::Whisper(host) => events.status(if host.device() == "cuda" {
+            Self::Whisper(host, _) => events.status(if host.device() == "cuda" {
                 "Whisper · CUDA"
             } else {
                 "Whisper · CPU （INT8）"
@@ -143,7 +159,7 @@ impl Engine {
         }
     }
     fn infer(
-        &self,
+        &mut self,
         clip: &Speech,
         finalized: bool,
         lang: &str,
@@ -151,7 +167,9 @@ impl Engine {
     ) -> Result<(), String> {
         let before = Instant::now();
         let result = match self {
-            Self::Whisper(host) => host.transcribe(&clip.pcm, lang, !finalized)?,
+            Self::Whisper(host, history) => {
+                host.transcribe(&clip.pcm, lang, !finalized, history)?
+            }
             Self::Cloud(cloud) => Some(cloud.transcribe(&clip.pcm)?),
             Self::Realtime(..) => unreachable!(),
         };
@@ -188,7 +206,7 @@ impl Engine {
                 if let Some(clip) = vad.push(block, end) {
                     self.infer(&clip, true, lang, events)?;
                 }
-                if let (Self::Whisper(_), Some(clip)) = (&self, vad.current()) {
+                if let (Self::Whisper(..), Some(clip)) = (&self, vad.current()) {
                     if clip.end > partial_at
                         && clip.end.saturating_sub(clip.start) >= 1400
                         && now().saturating_sub(clip.end) < 250
@@ -276,6 +294,29 @@ pub fn start(cfg: Config, me: bool, send: Sender<Value>) -> Result<Capture, Stri
     Ok(Capture(stop))
 }
 
+/// Local level meter only. The preview thread never receives a Config or any
+/// service credentials. The settings page owns the returned cancellation handle.
+pub fn preview(cfg: &Config, me: bool, tx: Sender<Value>) -> Result<Capture, String> {
+    let mic = if me { cfg.mic.clone() } else { String::new() };
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = stop.clone();
+    thread::Builder::new()
+        .name("input-preview".into())
+        .spawn(move || {
+            let events = Events { me, send: tx };
+            let outcome = std::panic::catch_unwind(|| input::preview(&mic,&events,worker.clone()))
+                .unwrap_or_else(|_| Err("设备试听中断 · Device preview failed".into()));
+            if let Err(message) = outcome {
+                if !worker.load(Ordering::Acquire){
+                    events.emit(json!({"kind":"audioError","state":input::failure_state(&message),"message":message}));
+                }
+            }
+            events.emit(json!({"kind":"audioStopped"}));
+        })
+        .map_err(|_| "无法启动试听 · Cannot start preview")?;
+    Ok(Capture(stop))
+}
+
 /// Explicit connection test only. Never opens an audio device.
 pub fn probe(cfg: &Config) -> Result<String, String> {
     let events = Events {
@@ -287,7 +328,7 @@ pub fn probe(cfg: &Config) -> Result<String, String> {
     match backend.load(&cfg.language, &events, &stop)? {
         Engine::Cloud(cloud) => cloud.probe(&cfg.language)?,
         Engine::Realtime(rt, _host) => rt.probe(&events)?,
-        Engine::Whisper(host) => return Ok(format!("Whisper · {}", host.device())),
+        Engine::Whisper(host, _) => return Ok(format!("Whisper · {}", host.device())),
     }
     Ok("识别服务已连接 · ASR connected".into())
 }

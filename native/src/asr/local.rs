@@ -1,6 +1,6 @@
 //! Only subprocesses launched here enter a kill-on-close Windows Job Object.
 //! Both channels share one model while keeping separate recognition sessions.
-use super::{dsp::pcm16, Stop};
+use super::{dsp::pcm16, Stop, WhisperLanguage};
 use crate::data::{home, resources};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -185,12 +185,18 @@ impl Process {
         }
         Err("本地模型启动超时或已取消 · Local model startup timeout or cancellation".into())
     }
-    fn transcribe(&mut self, pcm: &[f32], lang: &str) -> Result<String, String> {
+    fn transcribe(
+        &mut self,
+        pcm: &[f32],
+        fixed: Option<&str>,
+        history: &mut WhisperLanguage,
+    ) -> Result<String, String> {
         if !self.healthy {
             return Err(DECODE_ERROR.into());
         }
         self.healthy = false;
-        let request = json!({"language":super::language(lang),"audio":STANDARD.encode(pcm16(pcm))});
+        let request =
+            json!({"language":fixed,"prior":history.0,"audio":STANDARD.encode(pcm16(pcm))});
         self.input
             .as_ref()
             .ok_or(DECODE_ERROR)?
@@ -202,6 +208,7 @@ impl Process {
             .map_err(|_| DECODE_ERROR)?;
         let reply: Value = serde_json::from_str(&line).map_err(|_| DECODE_ERROR)?;
         let text = reply["text"].as_str().ok_or(DECODE_ERROR)?;
+        history.observe(fixed, reply["language"].as_str().unwrap_or_default());
         self.device = reply["device"].as_str().unwrap_or("cpu").to_owned();
         self.healthy = true;
         Ok(text.to_owned())
@@ -307,6 +314,7 @@ impl Host {
         pcm: &[f32],
         lang: &str,
         partial: bool,
+        history: &mut WhisperLanguage,
     ) -> Result<Option<String>, String> {
         let proc = self.process.as_ref().ok_or(DECODE_ERROR)?;
         let mut guard = if partial {
@@ -317,6 +325,7 @@ impl Host {
         } else {
             proc.lock().map_err(|_| DECODE_ERROR)?
         };
-        guard.transcribe(pcm, lang).map(Some)
+        let fixed = history.fixed(lang, partial, pcm.len());
+        guard.transcribe(pcm, fixed, history).map(Some)
     }
 }

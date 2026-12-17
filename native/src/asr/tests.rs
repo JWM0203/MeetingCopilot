@@ -392,6 +392,51 @@ fn segment_probe_uses_the_fixture_and_redacts_http_errors() {
     mock.join().unwrap();
 }
 
+#[test]
+fn whisper_auto_language_is_sticky_only_inside_its_own_stream() {
+    let mut mic = WhisperLanguage("zh");
+    let loopback = WhisperLanguage("zh");
+    assert_eq!(mic.fixed("auto", false, 19199), Some("zh"));
+    let detect = mic.fixed("auto", false, 19200);
+    assert_eq!(detect, None);
+    mic.observe(detect, "en");
+    assert_eq!(mic.fixed("auto", true, 48000), Some("en"));
+    assert_eq!(mic.fixed("auto", false, 1200), Some("en"));
+    assert_eq!(loopback.fixed("auto", true, 48000), Some("zh"));
+    let explicit = mic.fixed("chinese", false, 48000);
+    assert_eq!(explicit, Some("zh"));
+    mic.observe(explicit, "zh");
+    assert_eq!(mic.0, "en");
+    mic.observe(None, "invalid");
+    assert_eq!(mic.0, "en");
+    assert_eq!(loopback.fixed("en", true, 300), Some("en"));
+}
+
+#[test]
+#[ignore = "Requires a cached multilingual faster-whisper model"]
+fn cached_whisper_auto_routes_english_and_chinese() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let host = Host::acquire(Model::Whisper, "", &stop).unwrap();
+    let mut history = WhisperLanguage("zh");
+    let en: &[u8] = include_bytes!("../../../resources/test-audio/asr-test-en.wav");
+    let zh: &[u8] = include_bytes!("../../../resources/test-audio/asr-test-zh.wav");
+    for (expected, clip) in [("en", en), ("zh", zh)] {
+        let at = clip.windows(4).position(|tag| tag == b"data").unwrap() + 8;
+        let len = u32::from_le_bytes(clip[at - 4..at].try_into().unwrap()) as usize;
+        let samples: Vec<_> = clip[at..at + len]
+            .chunks_exact(2)
+            .map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.)
+            .collect();
+        let text = host
+            .transcribe(&samples, "auto", false, &mut history)
+            .unwrap()
+            .unwrap();
+        println!("Whisper auto {} -> {}, text={}", expected, history.0, text);
+        assert!(!text.trim().is_empty());
+        assert_eq!(history.0, expected);
+    }
+}
+
 /// Set MC_TEST_LOCAL_MODEL to one of the settings IDs, or "whisper" with
 /// MC_WHISPER_MODEL pointing to a local faster-whisper model directory.
 #[test]

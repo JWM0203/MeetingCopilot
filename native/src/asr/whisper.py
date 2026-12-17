@@ -4,18 +4,31 @@ Keep stdout protocol-only even if an inference dependency prints to stdout.
 """
 import base64
 import json
+import math
 import os
 import sys
 
-output = sys.stdout
-sys.stdout = sys.stderr
-
-import ctranslate2
-import numpy as np
-from faster_whisper import WhisperModel
-
-CACHE = sys.argv[1]
-MODEL = os.environ.get("MC_WHISPER_MODEL") or "large-v3-turbo"
+def choose_language(engine, audio, fixed, prior):
+    """Only long auto-mode finals arrive without a fixed language."""
+    if fixed:
+        return fixed
+    try:
+        _, _, probabilities = engine.detect_language(audio=audio)
+        scores = dict(probabilities)
+        zh, en = scores["zh"], scores["en"]
+        # Softmax normalizes every token by the same factor. Subtracting
+        # log probabilities recovers the previous decoder's logit margin.
+        if zh == 0 and en > 0:
+            return "en"
+        if en == 0 and zh > 0:
+            return "zh"
+        gap = math.log(zh) - math.log(en)
+        if abs(gap) >= 1.0:
+            return "zh" if gap > 0 else "en"
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
+        # Detection is optional. Keep the last decision if LID is unavailable.
+        pass
+    return prior
 
 
 def reply(payload):
@@ -40,7 +53,7 @@ def load(device):
     return engine
 
 
-def decode(audio, lang):
+def decode(model, audio, lang):
     parts, _ = model.transcribe(
         audio,
         language=lang,
@@ -52,30 +65,45 @@ def decode(audio, lang):
     return "".join(item.text for item in parts).strip()
 
 
-try:
-    device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
-    model = load(device)
-except Exception:
-    if globals().get("device") == "cpu":
-        raise
-    device = "cpu"
-    model = load(device)
-reply({"ready": device})
-
-for line in sys.stdin:
+def main():
+    device = None
     try:
-        request = json.loads(line)
-        pcm = base64.b64decode(request["audio"], validate=True)
-        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-        try:
-            text = decode(samples, request.get("language"))
-        except RuntimeError:
-            if device == "cpu":
-                raise
-            device = "cpu"
-            model = load(device)
-            text = decode(samples, request.get("language"))
-        reply({"text": text, "device": device})
+        device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
+        model = load(device)
     except Exception:
-        # Do not return model paths, tokens or a transcript in diagnostics.
-        reply({"error": True})
+        if device == "cpu":
+            raise
+        device = "cpu"
+        model = load(device)
+    reply({"ready": device})
+
+    for line in sys.stdin:
+        try:
+            request = json.loads(line)
+            pcm = base64.b64decode(request["audio"], validate=True)
+            samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+            lang = choose_language(model, samples, request.get("language"), request.get("prior", "zh"))
+            try:
+                text = decode(model, samples, lang)
+            except RuntimeError:
+                if device == "cpu":
+                    raise
+                device = "cpu"
+                model = load(device)
+                text = decode(model, samples, lang)
+            reply({"text": text, "device": device, "language": lang})
+        except Exception:
+            # Do not return model paths, tokens or a transcript in diagnostics.
+            reply({"error": True})
+
+
+if __name__ == "__main__":
+    output = sys.stdout
+    sys.stdout = sys.stderr
+    import ctranslate2
+    import numpy as np
+    from faster_whisper import WhisperModel
+
+    CACHE = sys.argv[1]
+    MODEL = os.environ.get("MC_WHISPER_MODEL") or "large-v3-turbo"
+    main()
