@@ -21,11 +21,14 @@ peer.ontrack = async e => {
 function near(rgb) {
     return Math.abs(rgb[0]-25)<24 && Math.abs(rgb[1]-150)<24 && Math.abs(rgb[2]-197)<24;
 }
-function guarded() {
-    return [[9,9], [9,fixture.height-10],[fixture.width-10,9],[fixture.width-10,fixture.height-10]]
-        .every(([x,y])=>near(ctx.getImageData(x,y,1,1).data));
+function guarded(markers) {
+    if (![[9,9], [9,fixture.height-10],[fixture.width-10,9],[fixture.width-10,fixture.height-10]]
+        .every(([x,y])=>near(ctx.getImageData(x,y,1,1).data))) return false;
+    // Send only the synthetic crop, and only while its stage marker exists.
+    const row = ctx.getImageData(0,30,fixture.width,1).data;
+    return markers.some(x=>row[4*x]>200 && row[4*x+1]>200 && row[4*x+2]>200);
 }
-async function share({x,y,w,h,screenW,screenH,windowOnly}) {
+async function share({x,y,w,h,screenW,screenH,windowOnly,markers}) {
     try {
         source=await navigator.mediaDevices.getDisplayMedia({video:{
             displaySurface: windowOnly?'window':'monitor',cursor:'never',
@@ -50,7 +53,7 @@ async function share({x,y,w,h,screenW,screenH,windowOnly}) {
             } else {
                 const sx=video.videoWidth/screenW, sy=video.videoHeight/screenH;
                 ctx.drawImage(video,x*sx,y*sy,w*sx,h*sy,0,0,w,h);
-                if (!guarded()) {
+                if (!guarded(markers)) {
                     if(armed) lost++;
                     return;
                 }

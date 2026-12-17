@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{label, row, subtle, title, toggle};
+use crate::settings::{label, subtle, title};
 use egui::{Id, Order};
 
 // Stored in the current egui context only. There is a single active popup.
@@ -19,11 +19,10 @@ fn navigation_id() -> Id {
 fn opener_id(ui: &Ui, menu: Menu) -> Id {
     let base = ui.id().with(Id::new("base"));
     base.with(match menu {
-        Menu::More => "more",
         Menu::Add => "add",
         Menu::Sessions => "session",
         Menu::History => "history",
-        Menu::Privacy => "privacy",
+        Menu::Tray | Menu::More => "more",
         Menu::Opacity => "opacity",
         // The answer scroll area and its horizontal toolbar each add a child Ui.
         Menu::Size => {
@@ -193,7 +192,7 @@ impl Desk {
             focus_opener(ctx);
             return true;
         }
-        if item != Menu::Privacy {
+        {
             let up = ctx.input(|i| i.key_pressed(Key::ArrowUp));
             let down = ctx.input(|i| i.key_pressed(Key::ArrowDown));
             if up || down {
@@ -223,7 +222,7 @@ impl Desk {
                     },
                 52.,
             ),
-            Menu::Privacy => pos2(ui.max_rect().right() - 315., 49.),
+            Menu::Tray => pos2(ui.max_rect().right() - 239., 46.),
             Menu::History => pos2(ui.max_rect().right() - 340., 100.),
             _ => pos2(
                 (ui.max_rect().right() * 0.4).max(128.),
@@ -253,7 +252,7 @@ impl Desk {
             cached.unwrap()
         };
         nav.count = 0;
-        let preview = matches!(item, Menu::Privacy | Menu::Opacity);
+        let preview = item == Menu::Opacity;
         let popup = egui::Area::new(egui::Id::new(("menu", item as u8)))
             .order(Order::Foreground)
             .fixed_pos(anchor)
@@ -275,7 +274,6 @@ impl Desk {
                     let width = match item {
                         Menu::History => 290.,
                         Menu::Opacity => 235.,
-                        Menu::Privacy => 259.,
                         _ => 201.,
                     };
                     ui.set_width(width);
@@ -352,66 +350,23 @@ impl Desk {
             resp.clicked()
         };
         match item {
-            Menu::Privacy => {
-                title(ui, p, t("隐身模式", "Capture protection"));
-                let state = match self.protected {
-                    _ if self.demo => t("演示未启用", "Demo only"),
-                    Some(true) => t("已开启", "On"),
-                    Some(false) => t("已关闭", "Off"),
-                    None => t("无法确认", "Unknown"),
-                };
-                row(ui, p, t("当前窗口", "This window"), |ui| {
-                    ui.label(RichText::new(state).color(if self.protected == Some(true) {
-                        p.accent
-                    } else {
-                        p.text
-                    }));
-                });
-                ui.separator();
-                let mut next = self.cfg.stealth;
-                toggle(
-                    ui,
-                    p,
-                    t("下次启动开启隐身", "Protect on next launch"),
-                    &mut next,
-                );
-                if next != self.cfg.stealth {
-                    let mut cfg = self.cfg.clone();
-                    cfg.stealth = next;
-                    self.save_cfg(cfg);
+            Menu::Tray => {
+                title(ui, p, "MeetingCopilot");
+                if action(ui, t("设置", "Settings"), "Ctrl ,") {
+                    self.page(Page::Look);
                 }
-                ui.add_space(4.);
-                subtle(
-                    ui,
-                    p,
-                    if self.demo {
-                        t(
-                            "仅预览开关。演示窗口仍可被共享或录制。",
-                            "Preview only. The demo can still be recorded.",
-                        )
-                    } else if self.protection_warning() {
-                        t(
-                            "保护状态与启动设置不符，请暂停共享并检查。",
-                            "Unexpected protection state. Pause sharing and check.",
-                        )
-                    } else if self.launch_protection != self.cfg.stealth {
-                        t(
-                            "完整退出并重启后生效。当前窗口状态未变。",
-                            "Quit and reopen to apply. This window is unchanged.",
-                        )
-                    } else if self.protected == Some(true) {
-                        t(
-                            "请只共享目标文档。直接共享此窗口可能露出下层内容。",
-                            "Share the intended document. Sharing this window can expose what is behind it.",
-                        )
-                    } else {
-                        t(
-                            "共享前请从接收端核对效果。",
-                            "Check the receiver’s view before sharing.",
-                        )
-                    },
-                );
-                ui.add_space(6.);
+                if action(ui, t("音频与转写", "Audio & speech"), "") {
+                    self.page(Page::Audio);
+                }
+                if action(ui, t("隐藏窗口", "Hide window"), "H") {
+                    self.hide(&ctx, true);
+                    dismiss = true;
+                }
+                ui.separator();
+                if action(ui, t("退出", "Quit"), "") {
+                    self.quit(&ctx);
+                    dismiss = true;
+                }
             }
             Menu::Opacity => {
                 self.quick_appearance(ui, p, en);

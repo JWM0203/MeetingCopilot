@@ -5,11 +5,12 @@ import base64
 import ctypes as c
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
 from concurrent.futures import Future
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -27,6 +28,7 @@ if not __debug__:
     raise RuntimeError("This test requires Python assertions")
 user = c.windll.user32
 user.SetProcessDpiAwarenessContext(c.c_void_p(-4))
+user.GetWindow.restype = c.c_void_p
 parser = argparse.ArgumentParser()
 parser.add_argument("exe", type=lambda s: Path(s).resolve(strict=True))
 parser.add_argument("output", type=Path)
@@ -38,10 +40,24 @@ source.add_argument(
 parser.add_argument("--protected", choices=["both", "on", "off"], default="both")
 parser.add_argument("--edge", action="store_true")
 parser.add_argument(
+    "--live",
+    action="store_true",
+    help="One off/on/off/on monitor share. Physically drag the test settings header.",
+)
+parser.add_argument(
+    "--position-pointer",
+    action="store_true",
+    help="Briefly align the pointer with each test-window click and restore it.",
+)
+parser.add_argument(
     "--appearance", action="store_true", help="Exercise blur and all opacity presets"
 )
 opt = parser.parse_args()
+if opt.live and (opt.window or opt.document or opt.protected == "on"):
+    parser.error("--live starts with a visible control and requires monitor sharing")
 opt.output.mkdir(parents=True, exist_ok=True)
+if opt.live and any(opt.output.iterdir()):
+    parser.error("Use an empty directory for each --live test")
 js = Path(__file__).with_name("share-probe.js").read_text(encoding="utf8")
 sw, sh = api.GetSystemMetrics(0), api.GetSystemMetrics(1)
 assert api.GetSystemMetrics(80) == 1, "This fixture requires a single display"
@@ -51,11 +67,29 @@ wcdef = gui.WNDCLASS()
 brush = gui.CreateSolidBrush(api.RGB(*reversed(blue)))
 
 
+marker_position = 0
+
+
 def window_proc(window, message, w, l):
     if message == wc.WM_PAINT:
         dc, paint = gui.BeginPaint(window)
-        gui.FillRect(dc, gui.GetClientRect(window), brush)
-        gui.EndPaint(window, paint)
+        # Present background and marker in one blit. Moving a child STATIC
+        # can leave a captured frame with both the old and new marker.
+        rect = gui.GetClientRect(window)
+        width, height = rect[2:]
+        back = gui.CreateCompatibleDC(dc)
+        bitmap = gui.CreateCompatibleBitmap(dc, width, height)
+        old = gui.SelectObject(back, bitmap)
+        try:
+            gui.FillRect(back, rect, brush)
+            left = PAD + marker_position * STEP
+            gui.FillRect(back, (left, 18, left + MARKER_W, 46), gui.GetStockObject(wc.WHITE_BRUSH))
+            gui.BitBlt(dc, 0, 0, width, height, back, 0, 0, wc.SRCCOPY)
+        finally:
+            gui.SelectObject(back, old)
+            gui.DeleteObject(bitmap)
+            gui.DeleteDC(back)
+            gui.EndPaint(window, paint)
         return 0
     return gui.DefWindowProc(window, message, w, l)
 
@@ -66,7 +100,60 @@ wcdef.lpszClassName = class_name
 wcdef.hbrBackground = brush
 gui.RegisterClass(wcdef)
 PAD = 64
-STEP = 40 if opt.appearance else 55
+STEP = 28 if opt.live else 38 if opt.appearance else 50
+MARKER_W = 24 if opt.live else 36
+
+
+def mark_x(index):
+    return PAD + index * STEP + MARKER_W // 2
+
+
+def owned(hwnd, pid):
+    return gui.IsWindow(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+
+
+@contextmanager
+def pointer(hwnd, pid, point):
+    """Never click or restore over a user-initiated move."""
+    saved = api.GetCursorPos()
+    pos = [saved]
+
+    def move(to):
+        assert api.GetCursorPos() == pos[0], "Pointer moved outside the test"
+        assert owned(hwnd, pid) and gui.WindowFromPoint(to) == hwnd, "Test window occluded"
+        api.SetCursorPos(to)
+        pos[0] = to
+        idle(0.065)
+        assert api.GetCursorPos() == to and gui.WindowFromPoint(to) == hwnd, "Target changed"
+
+    assert not any(api.GetAsyncKeyState(k) & 0x8000 for k in (wc.VK_LBUTTON, wc.VK_RBUTTON))
+    try:
+        move(point)
+        yield move
+    finally:
+        if api.GetCursorPos() == pos[0]:
+            api.SetCursorPos(saved)
+
+
+def drag_header(hwnd, pid, point):
+    # winit's StartDrag enters a native interactive move loop. Posted moves
+    # alone cannot exercise it. Keep the whole drag inside the blue padding.
+    start = gui.GetWindowRect(hwnd)
+    with pointer(hwnd, pid, point) as move:
+        assert owned(hwnd, pid) and gui.WindowFromPoint(point) == hwnd
+        api.mouse_event(wc.MOUSEEVENTF_LEFTDOWN, 0, 0)
+        try:
+            idle(0.08)
+            for step in range(1, 6):
+                move((point[0] + 6 * step, point[1] + 3 * step))
+        finally:
+            api.mouse_event(wc.MOUSEEVENTF_LEFTUP, 0, 0)
+        idle(0.15)
+    finish = gui.GetWindowRect(hwnd)
+    dx, dy = finish[0] - start[0], finish[1] - start[1]
+    assert 3 <= dx <= 36 and 0 <= dy <= 20, ("Settings header did not drag", dx, dy)
+    assert finish[2] - start[2] == dx and finish[3] - start[3] == dy, "Unexpected resize"
+    return [dx, dy]
 
 
 def idle(seconds):
@@ -99,7 +186,9 @@ def fixture(folder, on):
     p = subprocess.Popen(
         [opt.exe], env=dict(os.environ, MC_NATIVE_HOME=str(folder)), startupinfo=startup
     )
-    hwnd = patch = marker = None
+    global marker_position
+    marker_position = 0
+    hwnd = patch = None
     try:
         found = []
         for _ in range(90):
@@ -134,11 +223,18 @@ def fixture(folder, on):
         if opt.window:
             gui.SetWindowText(hwnd, class_name)
             assert gui.GetWindowText(hwnd) == class_name
-        affinity = c.c_ulong()
-        assert user.GetWindowDisplayAffinity(c.c_void_p(hwnd), c.byref(affinity))
-        assert affinity.value == (17 if on else 0)
+
+        def protection():
+            assert owned(hwnd, p.pid), "Test window closed"
+            affinity = c.c_ulong()
+            assert user.GetWindowDisplayAffinity(c.c_void_p(hwnd), c.byref(affinity))
+            assert affinity.value in (0, 17), ("Unexpected affinity", affinity.value)
+            return affinity.value == 17
+
+        assert protection() == on
         _, _, cw, ch = gui.GetClientRect(hwnd)
         w, h = (cw + 2 * PAD + 1) // 2 * 2, (ch + 2 * PAD + 1) // 2 * 2
+        assert mark_x(len(stages) - 1) + MARKER_W // 2 < w - 10
         x, y = (sw - w) // 2, (sh - h) // 2
         assert min(x, y) > 60 and abs(cw / ch - 940 / 560) < 0.03, "Test surface too large"
         # Some Chromium builds still include a moving pointer in monitor
@@ -167,20 +263,6 @@ def fixture(folder, on):
             None,
         )
         gui.SetWindowPos(patch, hwnd, x, y, w, h, flags)
-        marker = gui.CreateWindowEx(
-            0,
-            "STATIC",
-            "",
-            wc.WS_CHILD | wc.WS_VISIBLE | wc.SS_WHITERECT,
-            PAD,
-            18,
-            36,
-            28,
-            patch,
-            0,
-            None,
-            None,
-        )
         gui.UpdateWindow(patch)
         idle(0.3)
         assert gui.WindowFromPoint((x + 10, y + 10)) == patch
@@ -190,12 +272,75 @@ def fixture(folder, on):
         assert color == api.RGB(*reversed(blue)), "Missing test backing"
         assert gui.WindowFromPoint((x + PAD + 100, y + PAD + 100)) == hwnd
 
-        def stage(i, action, a, b):
-            gui.SetWindowPos(
-                marker, 0, PAD + i * STEP, 18, 36, 28, wc.SWP_NOACTIVATE | wc.SWP_NOZORDER
-            )
+        def guard(retry=True):
+            assert owned(hwnd, p.pid) and gui.IsWindowVisible(patch), "Missing fixture"
+            assert gui.GetWindowRect(patch) == (x, y, x + w, y + h)
+            # Do not read any foreign titles or pixels. Abort on overlap and
+            # keep all unverified recordings in the disposable folder.
+            above = user.GetWindow(c.c_void_p(patch), wc.GW_HWNDPREV)
+            seen = set()
+            while above:
+                assert above not in seen, "Fixture Z order changed during check"
+                seen.add(above)
+                if gui.IsWindowVisible(above) and above != hwnd:
+                    left, top, right, bottom = gui.GetWindowRect(above)
+                    if max(left, x) < min(right, x + w) and max(top, y) < min(bottom, y + h):
+                        cloaked = c.c_ulong()
+                        hr = c.windll.dwmapi.DwmGetWindowAttribute(
+                            c.c_void_p(above), 14, c.byref(cloaked), c.sizeof(cloaked)
+                        )
+                        if retry and hr == 0 and not cloaked.value and gui.GetClassName(above) == "CEF-OSC-WIDGET":
+                            # A GPU recording overlay can reorder itself when capture starts.
+                            # Re-raise only our two test windows, then recheck the entire stack.
+                            gui.SetWindowPos(hwnd, wc.HWND_TOPMOST, 0, 0, 0, 0,
+                                             wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
+                            gui.SetWindowPos(patch, hwnd, 0, 0, 0, 0,
+                                             wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
+                            idle(0.05)
+                            return guard(False)
+                        assert hr == 0 and cloaked.value, (
+                            "Test surface was covered", gui.GetClassName(above),
+                            (left, top, right, bottom), win32process.GetWindowThreadProcessId(above)[1],
+                        )
+                above = user.GetWindow(c.c_void_p(above), wc.GW_HWNDPREV)
+
+        def mark(i):
+            global marker_position
+            marker_position = i
+            gui.InvalidateRect(patch, (0, 18, w, 46), False)
             gui.UpdateWindow(patch)
-            if action == "key":
+
+        def stage(i, action, a, b):
+            nonlocal on
+            if action == "guard":
+                guard()
+                if on or gui.IsWindowVisible(hwnd):
+                    assert protection() == on
+                return on
+            guard()
+            # Attribute each decoded frame by its in-band marker, not by
+            # arrival time. Start the protected interval on WDA readback
+            # and end it just before the intentional off click.
+            enabling = action == "shield" and not on
+            if not enabling:
+                mark(i)
+                if action == "shield":
+                    # The marker is a separate DWM surface. Commit the
+                    # impending OFF marker before intentionally revealing
+                    # the app. The preceding protected stage remains strict.
+                    assert c.windll.dwmapi.DwmFlush() == 0
+                    idle(0.12)
+                    assert protection()
+            if action == "tray":
+                icons = []
+                def find_icon(h, _):
+                    if owned(h, p.pid) and gui.GetClassName(h) == "tray_icon_app":
+                        icons.append(h)
+                gui.EnumWindows(find_icon, None)
+                assert len(icons) == 1
+                for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
+                    gui.PostMessage(icons[0], 6002, 0, event)
+            elif action == "key":
                 gui.PostMessage(hwnd, wc.WM_KEYDOWN, a, 1)
                 gui.PostMessage(hwnd, wc.WM_KEYUP, a, 0xC0000001)
             elif action == "visibility":
@@ -216,14 +361,34 @@ def fixture(folder, on):
                     )
                 if on:
                     assert bool(user.IsWindowEnabled(c.c_void_p(hwnd))) == bool(a)
-                    assert user.GetWindowDisplayAffinity(c.c_void_p(hwnd), c.byref(affinity))
-                    assert affinity.value == 17
+                    assert protection()
             else:
-                pt = api.MAKELONG(round(a * cw / 940), round(b * ch / 560))
-                gui.PostMessage(hwnd, wc.WM_MOUSEMOVE, 0, pt)
-                if action == "click":
-                    gui.PostMessage(hwnd, wc.WM_LBUTTONDOWN, wc.MK_LBUTTON, pt)
-                    gui.PostMessage(hwnd, wc.WM_LBUTTONUP, 0, pt)
+                client = (round(a * cw / 940), round(b * ch / 560))
+                target = gui.ClientToScreen(hwnd, client)
+                assert gui.WindowFromPoint(target) == hwnd, "Test control is occluded"
+                if action == "drag":
+                    assert on and protection(), "Drag must run with protection on"
+                    return drag_header(hwnd, p.pid, target), [target[0] - x, target[1] - y]
+                pt = api.MAKELONG(*client)
+                click = action in ("click", "shield")
+                align = click and opt.position_pointer
+                with pointer(hwnd, p.pid, target) if align else nullcontext():
+                    gui.PostMessage(hwnd, wc.WM_MOUSEMOVE, 0, pt)
+                    if click:
+                        gui.PostMessage(hwnd, wc.WM_LBUTTONDOWN, wc.MK_LBUTTON, pt)
+                        gui.PostMessage(hwnd, wc.WM_LBUTTONUP, 0, pt)
+                    if action == "shield":
+                        until = time.monotonic() + 2
+                        while protection() == on:
+                            if time.monotonic() >= until:
+                                raise AssertionError("Shield did not apply on the current HWND")
+                            gui.PumpWaitingMessages()
+                            time.sleep(0.004)
+                        on = not on
+                        if enabling:
+                            mark(i)
+                    if align:
+                        idle(0.16)
 
         rect = {
             "x": x,
@@ -233,11 +398,13 @@ def fixture(folder, on):
             "screenW": sw,
             "screenH": sh,
             "windowOnly": opt.window or opt.document,
+            "markers": [mark_x(i) for i in range(len(stages))],
         }
         print("fixture", rect, flush=True)
+        guard()
         yield rect, stage
     finally:
-        if hwnd and gui.IsWindow(hwnd):
+        if hwnd and p.poll() is None and owned(hwnd, p.pid):
             gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
         try:
             p.wait(timeout=6)
@@ -287,7 +454,7 @@ def live_fixture(folder, on):
     def dispatch(*args):
         done = Future()
         requests.put((args, done))
-        done.result(timeout=5)
+        return done.result(timeout=5)
 
     thread = Thread(target=owner)
     thread.start()
@@ -319,6 +486,9 @@ def measure(img):
     # Allow VP8/H.264 compression noise, but count even one high-contrast
     # pixel. A whole-window share may show either the backdrop or black.
     panel = img if opt.window else img[PAD:-PAD, PAD:-PAD]
+    if opt.live:
+        # Include the whole drag path and any shadow, excluding the marker strip.
+        panel = img[PAD - 8 : -10, 10:-10]
     background = cv2.countNonZero(cv2.inRange(panel, (161, 114, 0), (233, 186, 61)))
     if opt.window:
         black = cv2.countNonZero(cv2.inRange(panel, (0, 0, 0), (30, 30, 30)))
@@ -332,13 +502,22 @@ def frame(tab):
     return cv2.imdecode(np.frombuffer(base64.b64decode(data), dtype=np.uint8), cv2.IMREAD_COLOR)
 
 
-def decode(path):
+def decode(path, drag_origin):
     cap = cv2.VideoCapture(str(path))
+    try:
+        return inspect_frames(cap, path, drag_origin)
+    finally:
+        # Windows keeps a failed replay locked until the decoder releases it.
+        cap.release()
+
+
+def inspect_frames(cap, path, drag_origin):
     assert cap.isOpened(), path
     counts = []
     seen = set()
     backdrop = 0
     black = 0
+    phases = [{"frames": 0, "maxChangedPixels": 0} for _ in stages]
     while True:
         ok, img = cap.read()
         if not ok:
@@ -350,10 +529,50 @@ def decode(path):
             else:
                 black += 1
         if not opt.window:
-            for i in range(len(stages)):
-                if img[30, PAD + 18 + i * STEP].min() > 200:
-                    seen.add(i)
-    cap.release()
+            markers = [i for i in range(len(stages)) if img[30, mark_x(i)].min() > 200]
+            if opt.live:
+                assert len(markers) == 1, (
+                    "Ambiguous frame marker",
+                    path.name,
+                    len(counts),
+                    markers,
+                )
+            for i in markers:
+                seen.add(i)
+                phase = phases[i]
+                phase["frames"] += 1
+                # Both capture backends can include a software cursor even
+                # with cursor=never. Report it only at the six known drag
+                # positions, including one frame before the marker catches
+                # up. Do not mask a region, tooltip or unrelated small change.
+                changed = counts[-1]
+                if (opt.live and stages[i][0] in ("settings", "settings-drag")
+                        and 100 <= changed <= 225):
+                    panel = img[PAD - 8 : -10, 10:-10]
+                    delta = cv2.bitwise_not(cv2.inRange(panel, (161, 114, 0), (233, 186, 61)))
+                    x, y, width, height = cv2.boundingRect(delta)
+                    x += 10
+                    y += PAD - 8
+                    origin, top = drag_origin
+                    # Compare the entire observed 12 x 22 arrow outline
+                    # within one YUV 4:2:0 chroma sample at either edge.
+                    on_path = any(
+                        abs(x - origin - step * 6) <= 2
+                        and abs(x + width - (origin + step * 6 + 12)) <= 2
+                        and abs(y - top - step * 3) <= 2
+                        and abs(y + height - (top + step * 3 + 22)) <= 2
+                        for step in range(6)
+                    )
+                    if on_path and 11 <= width <= 14 and 20 <= height <= 24:
+                        phase["cursorFrames"] = phase.get("cursorFrames", 0) + 1
+                        phase["cursorBounds"] = [x, y, width, height]
+                        changed = 0
+                    else:
+                        phase.setdefault("unclassified", []).append([x, y, width, height, changed])
+                if opt.live and changed > 0:
+                    phase.setdefault("firstChange", phase["frames"])
+                    phase["lastChange"] = phase["frames"]
+                phase["maxChangedPixels"] = max(phase["maxChangedPixels"], changed)
     assert len(counts) > 12, "Empty/frozen recording"
     return {
         "frames": len(counts),
@@ -362,13 +581,14 @@ def decode(path):
         "markers": sorted(seen),
         "backdropFrames": backdrop,
         "blackFrames": black,
+        "phases": {s[0]: phase for s, phase in zip(stages, phases, strict=True)},
     }
 
 
 stages = [
     ("main", "hover", 360, 32),
     ("shield-hover", "hover", 796, 28),
-    ("shield-panel", "click", 800, 29),
+    ("more-panel", "click", 906, 29),
     ("menu-hover", "hover", 866, 139),
     ("outside", "click", 454, 385),
     ("opacity", "click", 750, 29),
@@ -376,8 +596,10 @@ stages = [
     ("dismiss", "click", 451, 403),
     ("settings", "click", 851, 29),
     ("models", "click", 753, 69),
-    ("dropdown", "click", 886, 157),
-    ("selection-hover", "hover", 856, 194),
+    ("audio", "click", 680, 68),
+    ("speech", "click", 820, 117),
+    ("dropdown", "click", 850, 163),
+    ("selection-hover", "hover", 856, 201),
     ("keyboard", "key", wc.VK_TAB, 0),
 ]
 changes = {
@@ -390,9 +612,29 @@ changes = {
 }
 if opt.appearance:
     stages[7:7] = [(name, "click", x, y) for name, (x, y, _, _) in changes.items()]
+if opt.live:
+    stages[2:2] = [("shield-on", "shield", 800, 29), ("protected-hover", "hover", 796, 28)]
+    settings = next(i for i, stage in enumerate(stages) if stage[0] == "settings")
+    stages.insert(settings + 1, ("settings-drag", "drag", 720, 29))
+    stages.extend([
+        ("dismiss-list", "key", wc.VK_ESCAPE, 0),
+        ("close-settings", "click", 415, 345),
+        ("tray-menu", "tray", 0, 0),
+        ("tray-hover", "hover", 755, 98),
+        ("dismiss-tray", "click", 415, 345),
+    ])
 if not opt.window:
     for n in (1, 2):
         stages.extend([(f"hidden-{n}", "visibility", 0, 0), (f"restored-{n}", "visibility", 1, 0)])
+if opt.live:
+    stages.extend(
+        [
+            ("shield-off", "shield", 800, 29),
+            ("visible-again", "hover", 796, 28),
+            ("shield-on-again", "shield", 800, 29),
+            ("final-hover", "hover", 796, 28),
+        ]
+    )
 
 
 def verify(result):
@@ -400,7 +642,7 @@ def verify(result):
     assert result["droppedGuard"] == 0, "Test area was covered"
     for name, (changed, marker) in result["stages"].items():
         assert marker, "Stale frame in " + name
-        if result["protected"] or opt.document or name.startswith("hidden-"):
+        if result["protection"][name] or opt.document or name.startswith("hidden-"):
             assert changed == 0, ("Unexpected pixels", name, changed)
         else:
             assert changed > 100000, ("Missing control", name, changed)
@@ -408,7 +650,19 @@ def verify(result):
         replay = result[key]
         if not opt.window:
             assert replay["markers"] == list(range(len(stages))), ("Incomplete replay", key)
-        if result["protected"] or (opt.document and key == "receiverReplay"):
+        if opt.live:
+            for name, phase in replay["phases"].items():
+                assert phase["frames"] > 0
+                if result["protection"][name]:
+                    assert phase["maxChangedPixels"] == 0, (
+                        "Inspect protected phase",
+                        key,
+                        name,
+                        phase,
+                    )
+                else:
+                    assert phase["maxChangedPixels"] > 100000, ("Missing off control", key, name)
+        elif result["protected"] or (opt.document and key == "receiverReplay"):
             assert replay["maxChangedPixels"] == 0, ("Inspect replay for exposure", key)
         else:
             assert replay["maxChangedPixels"] > 100000, "Missing positive control"
@@ -428,14 +682,15 @@ def stop_recorder(proc):
             proc.wait(timeout=5)
 
 
-def test(pw, on):
+def test(pw, on, folder):
     prefix = (
         ("edge" if opt.edge else "chrome")
+        + ("-live" if opt.live else "")
         + ("-appearance" if opt.appearance else "")
         + ("-window-" if opt.window else "-document-" if opt.document else "-screen-")
         + ("on" if on else "off")
     )
-    base = opt.output / prefix
+    base = folder / prefix
     args = [
         "--auto-select-window-capture-source-by-title=" + class_name
         if opt.window or opt.document
@@ -463,6 +718,7 @@ def test(pw, on):
             # Stop all capture while the opaque test backdrop is still up,
             # including on assertion failures or WebRTC errors.
             cleanup.callback(sender.close)
+            stage(0, "guard", 0, 0)
             tx.evaluate("r=>document.querySelector('button').onclick=()=>{share(r)}", rect)
             tx.click("button", timeout=5000)
             tx.wait_for_function("window.started || fail", polling=100, timeout=14000)
@@ -490,6 +746,7 @@ def test(pw, on):
                 "w=>video.videoWidth===w", arg=rect["w"], polling=100, timeout=15000
             )
             idle(0.7)
+            stage(0, "guard", 0, 0)
             tx.evaluate("armed=true")
             rx.evaluate("record()")
             if not opt.window:
@@ -528,22 +785,43 @@ def test(pw, on):
                 "sender": sender.version,
                 "receiver": receiver.version,
                 "protected": on,
+                "protection": {},
                 "stages": {},
             }
             for i, (name, action, x, y) in enumerate(stages):
-                stage(i, action, x, y)
+                delta = stage(i, action, x, y)
+                if action == "drag":
+                    result["dragPixels"], result["dragOrigin"] = delta
+                if action == "shield":
+                    on = not on
                 idle(1.15 if action == "hover" else 0.75)
-                if name in changes:
+                assert stage(i, "guard", 0, 0) == on, ("Unexpected protection", name)
+                result["protection"][name] = on
+                if name in changes or action == "shield":
                     sealed = (Path(tmp) / "settings.dpapi").read_bytes()
                     cfg = json.loads(win32crypt.CryptUnprotectData(sealed, None, None, None, 1)[1])
-                    assert (cfg["alpha"], cfg["frost"]) == changes[name][2:], name
+                    if action == "shield":
+                        assert cfg["stealth"] == on, ("Live preference was not saved", name)
+                    else:
+                        assert (cfg["alpha"], cfg["frost"]) == changes[name][2:], name
                 img = frame(rx)
                 assert img.shape[:2] == (rect["h"], rect["w"]), "Receiver resolution changed"
                 count = measure(img)
-                marker = opt.window or img[30, PAD + 18 + i * STEP].min() > 200
+                if opt.live and not on:
+                    # A black WDA_MONITOR rectangle must not pass as a visible
+                    # control. Require actual light application text/icons.
+                    panel = img[PAD:-PAD, PAD:-PAD]
+                    assert cv2.countNonZero(cv2.inRange(panel, (140,) * 3, (255,) * 3)) > 100
+                marker = opt.window or img[30, mark_x(i)].min() > 200
                 print(name, count, bool(marker), flush=True)
                 result["stages"][name] = [count, bool(marker)]
-                if name in ("main", "shield-panel", "settings", "selection-hover", "opacity"):
+                if name in (
+                    "main",
+                    "more-panel",
+                    "settings",
+                    "selection-hover",
+                    "opacity",
+                ) or action in ("drag", "shield"):
                     cv2.imwrite(str(base) + "-" + name + ".png", img)
             if proc:
                 stop_recorder(proc)
@@ -554,10 +832,11 @@ def test(pw, on):
             result["droppedGuard"] = tx.evaluate("lost")
             tx.evaluate("stop()")
             rx.evaluate("stop()")
-        result["receiverReplay"] = decode(base.with_suffix(".webm"))
+            stage(0, "guard", 0, 0)
+        result["receiverReplay"] = decode(base.with_suffix(".webm"), result.get("dragOrigin"))
         if not opt.window:
-            result["desktopReplay"] = decode(base.with_suffix(".mp4"))
-        base.with_suffix(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+            result["desktopReplay"] = decode(base.with_suffix(".mp4"), result.get("dragOrigin"))
+        (opt.output / f"{prefix}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(result, flush=True)
         verify(result)
     finally:
@@ -566,5 +845,11 @@ def test(pw, on):
 
 
 with sync_playwright() as pw:
-    for on in [False, True] if opt.protected == "both" else [opt.protected == "on"]:
-        test(pw, on)
+    runs = [False, True] if opt.protected == "both" and not opt.live else [opt.protected == "on"]
+    for on in runs:
+        # Publish only verified recordings. Discard unverified pixels on a
+        # failed exercise, leaving just numeric diagnostics for debugging.
+        with tempfile.TemporaryDirectory(prefix="mc-share-recording-") as tmp:
+            test(pw, on, Path(tmp))
+            for artifact in Path(tmp).iterdir():
+                shutil.copyfile(artifact, opt.output / artifact.name)

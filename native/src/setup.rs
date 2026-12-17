@@ -33,7 +33,7 @@ fn select_plan(cfg: &mut Config, name: &str) {
         "mimo-simple" => {
             cfg.backend = "cloud".into();
             set_preset(&mut cfg.segment, presets.segment);
-            set_preset(&mut cfg.text, Endpoint::at(MIMO, "mimo-v2.5-pro"));
+            set_preset(&mut cfg.text, Endpoint::at(MIMO, "mimo-v2.6-pro"));
         }
         "local" => cfg.backend = "local-realtime".into(),
         _ => {}

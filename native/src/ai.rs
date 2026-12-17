@@ -60,8 +60,9 @@ pub fn answer_detailed(
         ("segment" | "continuous" | "free" | "translate", None) => {}
         _ => return Err("请求类型或截图无效 · Invalid mode or screenshot".into()),
     }
-    let vision = mode == "vision" || (cfg.vision_mode && mode != "translate");
-    let (endpoint, kind) = if vision {
+    let (endpoint, kind) = if mode == "translate" {
+        (&cfg.text, Kind::Translation)
+    } else if mode == "vision" || cfg.vision_mode {
         (&cfg.vision, Kind::Vision)
     } else {
         (&cfg.text, Kind::Answer)

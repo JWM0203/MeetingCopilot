@@ -327,12 +327,84 @@ fn vision_proxy_isolated_from_translation() {
     );
     let (head, body) = tr.join().unwrap();
     assert!(head.contains("POST /v1/chat/completions "));
+    assert_eq!(body["stream"], true);
     assert!(head
         .to_lowercase()
         .contains("authorization: bearer local-test"));
     assert!(!body.to_string().contains("真实项目"));
     assert!(answer(&cfg, &s, "free", "hello", Some(image), &cancel, |_| {}).is_err());
     assert!(answer(&cfg, &s, "vision", "hello", None, &cancel, |_| {}).is_err());
+}
+
+#[test]
+fn translation_stream_and_json_deliver_only_visible_text_once() {
+    let events = concat!(
+        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private\"}}]}\r",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"哈\"}}]}\r",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"哈\"}}]}\r",
+        "data: {\"choices\":[{\"message\":{\"content\":\"哈哈！\"}}]}",
+    );
+    for (ty, data, expected) in [
+        (
+            "text/event-stream",
+            events.to_string(),
+            vec!["哈", "哈", "！"],
+        ),
+        (
+            "application/json; charset=utf-8",
+            json!({"choices":[{"message":{"content":"哈哈！","reasoning_content":"private"}}]})
+                .to_string(),
+            vec!["哈哈！"],
+        ),
+    ] {
+        let (text, req) = mock(200, ty, data);
+        let cfg = Config {
+            text,
+            ..Default::default()
+        };
+        let mut deltas = Vec::new();
+        let (result, refs) = answer(
+            &cfg,
+            &sample(),
+            "translate",
+            "Ha ha!",
+            None,
+            &AtomicBool::new(false),
+            |d| deltas.push(d.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(result, "哈哈！");
+        assert_eq!(deltas, expected);
+        assert!(refs.is_empty());
+        let (_, body) = req.join().unwrap();
+        assert_eq!(body["stream"], true);
+    }
+}
+
+#[test]
+fn reasoning_only_length_limit_counts_as_connectivity_but_never_as_translation() {
+    let data = json!({"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"private"}}]}).to_string();
+    let (text, req) = mock(200, "application/json", data.clone());
+    let mut cfg = Config {
+        text,
+        ..Default::default()
+    };
+    assert!(probe(&cfg, false).is_ok());
+    assert_eq!(req.join().unwrap().1["max_tokens"], 1);
+    let (text, req) = mock(200, "application/json", data);
+    cfg.text = text;
+    let err = answer(
+        &cfg,
+        &sample(),
+        "translate",
+        "Ha ha!",
+        None,
+        &AtomicBool::new(false),
+        |_| panic!(),
+    )
+    .unwrap_err();
+    assert!(!err.contains("private"));
+    req.join().unwrap();
 }
 
 #[test]

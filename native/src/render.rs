@@ -25,6 +25,7 @@ impl eframe::App for Desk {
             rec.step(ctx, self);
             self.record = Some(rec)
         }
+        let last_menu = self.menu;
         self.keys(ctx);
         let light = if self.view().system_theme {
             ctx.system_theme()
@@ -61,7 +62,6 @@ impl eframe::App for Desk {
             s.visuals.panel_fill = p.panel;
             s.visuals.window_fill = p.panel;
         });
-        let last_menu = self.menu;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
@@ -85,14 +85,14 @@ impl eframe::App for Desk {
                 let tight = w <= 750. || h <= 465.;
                 let drawer = self.page.is_some();
                 let sheet_w = if tight { 338. } else { 374. };
-                let main_w = if drawer { w - sheet_w } else { w };
+                let main_w = w;
                 let th = if tight { 46. } else { 58. };
                 let main = r(0., 0., main_w, h);
                 let mut base = section(ui, "base", main);
-                if self.confirming.is_some() || self.rename.is_some() {
+                if drawer || self.confirming.is_some() || self.rename.is_some() {
                     base.disable()
                 }
-                self.header(&mut base, p, r(0., 0., main_w, th), tight, drawer);
+                self.header(&mut base, p, r(0., 0., main_w, th), tight);
                 let lh = if self.protection_warning() { 26. } else { 0. };
                 if lh > 0. {
                     text(
@@ -112,7 +112,7 @@ impl eframe::App for Desk {
                     self.inline_hint(&mut base, p, strip, hint);
                     top = strip.bottom();
                 }
-                let left = if self.focus || drawer {
+                let left = if self.focus {
                     0.
                 } else {
                     (w * if tight { 0.40 } else { 0.38 }).round()
@@ -126,19 +126,25 @@ impl eframe::App for Desk {
                     p,
                     r(left + (main_w - left - width) / 2., top, width, h - top),
                     tight || main_w < 490.,
-                    drawer,
                 );
                 if drawer {
-                    ui.painter().rect_filled(main, 0, alpha(rgb(0x101618), 24));
+                    // The sheet overlays the live meeting. Its header and the
+                    // exposed area move the same protected top-level window.
+                    let exposed = r(0., 0., w - sheet_w, h);
+                    ui.painter()
+                        .rect_filled(exposed, 0, alpha(rgb(0x101618), 40));
                     let shade = ui.interact(
-                        main,
+                        exposed,
                         ui.id().with("sheet-backdrop"),
                         Sense::click_and_drag(),
                     );
+                    if shade.drag_started() {
+                        ctx.send_viewport_cmd(Cmd::StartDrag);
+                    }
                     if shade.clicked() {
                         self.close_page()
                     } else {
-                        self.settings(ui, p, r(main_w, 0., sheet_w, h), tight)
+                        self.settings(ui, p, r(w - sheet_w, 0., sheet_w, h), tight)
                     }
                 }
                 if self.menu.is_some() {
@@ -288,7 +294,7 @@ impl Desk {
             }
             self.queue_tray_hint(self.desktop.as_ref().is_some_and(|d| d.tray_available()));
         }
-        if self.launch_protection && !self.demo {
+        if self.requested_protection && !self.demo {
             if !platform::cloak(self.hwnd, hidden) {
                 self.note(self.t(
                     "无法切换窗口显示状态。",
@@ -315,7 +321,7 @@ impl Desk {
                 "hide" => self.hide(ctx, true),
                 "tray" => {
                     self.hide(ctx, false);
-                    self.menu = Some(Menu::More)
+                    self.menu = Some(Menu::Tray)
                 }
                 "shot" => self.shot(),
                 "capture" => self.toggle_transcription(),
@@ -407,7 +413,7 @@ impl Desk {
             Some(menu)
         }
     }
-    fn header(&mut self, ui: &mut Ui, p: Palette, bar: Rect, tight: bool, drawer: bool) {
+    fn header(&mut self, ui: &mut Ui, p: Palette, bar: Rect, tight: bool) {
         let (w, h) = (bar.width(), bar.height());
         let y = bar.center().y;
         let drag = ui.interact(bar, ui.id().with("move"), Sense::drag());
@@ -431,112 +437,108 @@ impl Desk {
         let mut x = w - if tight { 12. } else { 18. };
         let name = self.book.active().display_name(self.cfg.ui_en).to_owned();
         let btn = if tight { 30. } else { 35. };
-        if !drawer {
-            x -= btn;
-            if icon(
+        x -= btn;
+        if icon(
+            ui,
+            "more",
+            r(x, y - 16., btn, 32.),
+            "\u{e712}",
+            p,
+            self.menu == Some(Menu::More),
+        ) {
+            self.toggle(Menu::More)
+        }
+        x -= if wide { 65. } else { btn };
+        if button(
+            ui,
+            "settings",
+            r(x, y - 16., if wide { 65. } else { btn }, 32.),
+            "",
+            font(13.),
+            p.text,
+            p,
+            false,
+        ) {
+            self.page(Page::Look)
+        }
+        centre(ui, r(x, y - 16., btn, 32.), "\u{e713}", glyph(16.), p.text);
+        if wide {
+            text(
                 ui,
-                "more",
-                r(x, y - 16., btn, 32.),
-                "\u{e712}",
-                p,
-                self.menu == Some(Menu::More),
-            ) {
-                self.toggle(Menu::More)
-            }
-            x -= if wide { 65. } else { btn };
-            if button(
-                ui,
-                "settings",
-                r(x, y - 16., if wide { 65. } else { btn }, 32.),
-                "",
+                r(x + 32., y - 16., 37., 32.),
+                self.t("设置", "Prefs"),
                 font(13.),
                 p.text,
-                p,
-                false,
-            ) {
-                self.page(Page::Look)
-            }
-            centre(ui, r(x, y - 16., btn, 32.), "\u{e713}", glyph(16.), p.text);
-            if wide {
-                text(
-                    ui,
-                    r(x + 32., y - 16., 37., 32.),
-                    self.t("设置", "Prefs"),
-                    font(13.),
-                    p.text,
-                )
-            }
-            x -= btn + 4.;
-            self.shield(ui, p, r(x, y - 16., btn, 32.));
-            x -= 57.;
-            if button(
-                ui,
-                "opacity",
-                r(x, y - 16., 56., 32.),
-                "",
-                font(13.),
-                p.text,
-                p,
-                false,
-            ) {
-                self.toggle(Menu::Opacity)
-            }
-            let c = pos2(x + 12., y);
-            ui.painter().circle_stroke(c, 7., Stroke::new(1.25, p.text));
-            let points: Vec<_> = (0..=16)
-                .map(|i| {
-                    c + egui::Vec2::angled((i as f32 / 16. + 0.69) * std::f32::consts::PI) * 6.65
-                })
-                .collect();
-            ui.painter()
-                .add(egui::Shape::convex_polygon(points, p.text, Stroke::NONE));
-            centre(
-                ui,
-                r(x + 21., y - 16., 34., 32.),
-                &format!("{}%", self.cfg.alpha),
-                font(12.),
-                p.text,
-            );
-            x -= btn;
-            if icon(
-                ui,
-                "focus",
-                r(x, y - 16., btn, 32.),
-                if self.focus { "\u{e73f}" } else { "\u{e740}" },
-                p,
-                self.focus,
-            ) {
-                self.focus = !self.focus
-            }
-            x -= 9.;
-            line(ui, x, y - 10., x, y + 10., p.line);
-            x -= btn + 8.;
-            let mic = self.inputs[1].active() || self.inputs[1].switch_mic;
-            if icon(
-                ui,
-                "mic",
-                r(x, y - 16., btn, 32.),
-                if mic { "\u{e720}" } else { "\u{ec54}" },
-                p,
-                mic,
-            ) {
-                self.capture(1)
-            }
-            x -= btn;
-            if icon(
-                ui,
-                "record",
-                r(x, y - 16., btn, 32.),
-                if self.main_active() {
-                    "\u{e769}"
-                } else {
-                    "\u{e768}"
-                },
-                p,
-                !self.main_active(),
-            ) {
-                self.toggle_transcription()
-            }
+            )
+        }
+        x -= btn + 4.;
+        self.shield(ui, p, r(x, y - 16., btn, 32.));
+        x -= 57.;
+        if button(
+            ui,
+            "opacity",
+            r(x, y - 16., 56., 32.),
+            "",
+            font(13.),
+            p.text,
+            p,
+            false,
+        ) {
+            self.toggle(Menu::Opacity)
+        }
+        let c = pos2(x + 12., y);
+        ui.painter().circle_stroke(c, 7., Stroke::new(1.25, p.text));
+        let points: Vec<_> = (0..=16)
+            .map(|i| c + egui::Vec2::angled((i as f32 / 16. + 0.69) * std::f32::consts::PI) * 6.65)
+            .collect();
+        ui.painter()
+            .add(egui::Shape::convex_polygon(points, p.text, Stroke::NONE));
+        centre(
+            ui,
+            r(x + 21., y - 16., 34., 32.),
+            &format!("{}%", self.cfg.alpha),
+            font(12.),
+            p.text,
+        );
+        x -= btn;
+        if icon(
+            ui,
+            "focus",
+            r(x, y - 16., btn, 32.),
+            if self.focus { "\u{e73f}" } else { "\u{e740}" },
+            p,
+            self.focus,
+        ) {
+            self.focus = !self.focus
+        }
+        x -= 9.;
+        line(ui, x, y - 10., x, y + 10., p.line);
+        x -= btn + 8.;
+        let mic = self.inputs[1].active() || self.inputs[1].switch_mic;
+        if icon(
+            ui,
+            "mic",
+            r(x, y - 16., btn, 32.),
+            if mic { "\u{e720}" } else { "\u{ec54}" },
+            p,
+            mic,
+        ) {
+            self.capture(1)
+        }
+        x -= btn;
+        if icon(
+            ui,
+            "record",
+            r(x, y - 16., btn, 32.),
+            if self.main_active() {
+                "\u{e769}"
+            } else {
+                "\u{e768}"
+            },
+            p,
+            !self.main_active(),
+        ) {
+            self.toggle_transcription()
         }
         if w > 430. {
             x -= 58.;
@@ -616,7 +618,6 @@ impl Desk {
         }
     }
     fn shield(&mut self, ui: &mut Ui, p: Palette, rect: Rect) {
-        let pending = !self.demo && self.launch_protection != self.cfg.stealth;
         let on = self.protected == Some(true);
         let tint = match self.protected {
             _ if self.demo => p.text,
@@ -630,17 +631,9 @@ impl Desk {
                 }
             }
         };
-        if button(
-            ui,
-            "privacy",
-            rect,
-            "",
-            font(13.),
-            tint,
-            p,
-            on || self.menu == Some(Menu::Privacy),
-        ) {
-            self.toggle(Menu::Privacy)
+        if button(ui, "privacy", rect, "", font(13.), tint, p, on) {
+            self.menu = None;
+            self.set_protection(!on);
         }
         let c = rect.center();
         let pen = Stroke::new(1.45, tint);
@@ -668,10 +661,6 @@ impl Desk {
         } else if !self.demo {
             ui.painter()
                 .line_segment([c - vec2(7., 7.), c + vec2(7., 7.)], pen);
-        }
-        if pending {
-            ui.painter()
-                .circle_filled(rect.right_top() + vec2(-3., 5.), 3., tint);
         }
     }
     pub fn bilingual(&mut self) {
@@ -880,8 +869,12 @@ impl Desk {
                             ui,
                             &format!("tr{}", entry.id),
                             r(w - pad - 76., yy - 2., 25., 23.),
-                            if entry.translating { "…" } else { "译" },
-                            font(12.),
+                            if entry.translating { "…" } else { "\u{e8c1}" },
+                            if entry.translating {
+                                font(12.)
+                            } else {
+                                glyph(14.)
+                            },
                             p.dim,
                             p,
                             !entry.translation.is_empty(),
@@ -1098,10 +1091,8 @@ impl Desk {
             }
         }
     }
-    fn reading(&mut self, ui: &mut Ui, p: Palette, bounds: Rect, tight: bool, drawer: bool) {
-        let pad = if drawer && !tight {
-            26.
-        } else if tight {
+    fn reading(&mut self, ui: &mut Ui, p: Palette, bounds: Rect, tight: bool) {
+        let pad = if tight {
             17.
         } else if self.focus {
             42.
@@ -1116,7 +1107,7 @@ impl Desk {
             bounds.height(),
         );
         let hy = y + off / 2.;
-        if self.focus && !drawer {
+        if self.focus {
             if button(
                 ui,
                 "back",
@@ -1184,7 +1175,7 @@ impl Desk {
                 self.save_cfg(cfg);
             }
         }
-        let hud = self.cfg.hud && !drawer;
+        let hud = self.cfg.hud;
         let bottom = if tight { 63. } else { 84. } + if hud { 21. } else { 0. };
         if hud
             && button(
@@ -1237,7 +1228,6 @@ impl Desk {
                     return;
                 };
                 if self.focus
-                    || drawer
                     || turn.kind == "free"
                     || turn.kind == "vision"
                     || self.cursor.is_some()

@@ -215,12 +215,13 @@ impl Recording {
                 19 => {
                     app.cfg.english = false;
                     app.cfg.alpha = 55;
-                    app.menu = Some(Menu::Privacy);
+                    app.menu = Some(Menu::Tray);
                     ctx.send_viewport_cmd(Cmd::InnerSize(vec2(940., 560.)));
                     self.wait = 5;
                 }
                 20 => {
-                    app.page(Page::Model);
+                    app.page(Page::Audio);
+                    app.audio_asr = true;
                     app.draft.backend = "local".into();
                 }
                 21 => app.draft.backend = "cloud".into(),

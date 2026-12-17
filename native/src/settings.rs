@@ -1,5 +1,8 @@
 use super::*;
 use egui::{Align, Layout};
+const ISSUES: &str = "https://github.com/JWM0203/MeetingCopilot/issues/new/choose";
+// Public introduction link from the project README.
+const REDNOTE: &str = "https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share";
 pub(crate) fn label<'a>(en: bool, zh: &'a str, eng: &'a str) -> &'a str {
     if en {
         eng
@@ -157,13 +160,17 @@ const TEXT_PRESETS: &[(&str, &str, &str)] = &[
         "deepseek-v4-pro",
     ),
     (
-        "MiMo V2.5 Pro",
+        "MiMo V2.6 Pro",
         "https://api.xiaomimimo.com/v1",
-        "mimo-v2.5-pro",
+        "mimo-v2.6-pro",
     ),
 ];
 const VISION_PRESETS: &[(&str, &str, &str)] = &[
-    ("MiMo V2.5", "https://api.xiaomimimo.com/v1", "mimo-v2.5"),
+    (
+        "MiMo V2.6 Flash",
+        "https://api.xiaomimimo.com/v1",
+        "mimo-v2.6-flash",
+    ),
     (
         "Gemini Flash",
         "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -315,6 +322,14 @@ impl Desk {
             p.panel,
         );
         line(ui, x, y, x, y + h, p.line);
+        let drag = ui.interact(
+            r(x, y, w - 48., head),
+            ui.id().with("settings-title"),
+            Sense::drag(),
+        );
+        if drag.drag_started() {
+            ui.ctx().send_viewport_cmd(Cmd::StartDrag);
+        }
         centre(
             ui,
             r(x + pad - 3., y, 24., head),
@@ -387,15 +402,56 @@ impl Desk {
                 );
             }
         }
-        let top = y + head + 34.;
+        let mut top = y + head + 34.;
         line(ui, x, top, x + w, top, p.line);
+        if page == Page::Audio {
+            let bar = r(x + pad, top + 10., w - 2. * pad, 32.);
+            ui.painter().rect_filled(bar, 8, p.field);
+            for (index, (asr, label)) in [
+                (false, t("输入设备", "Inputs")),
+                (true, t("语音识别", "Speech recognition")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let part = bar.width() / 2.;
+                let rect = r(
+                    bar.left() + part * index as f32,
+                    bar.top(),
+                    part,
+                    bar.height(),
+                )
+                .shrink(2.);
+                let selected = self.audio_asr == asr;
+                if button(
+                    ui,
+                    if asr { "asr-tab" } else { "input-tab" },
+                    rect,
+                    label,
+                    font(13.),
+                    if selected { p.accent } else { p.dim },
+                    p,
+                    selected,
+                ) && !selected
+                {
+                    self.audio_asr = asr;
+                    self.previews = Default::default();
+                }
+            }
+            top += 45.;
+        }
         let mut sc = section(
             ui,
             "sheet",
-            r(x + pad, top + 2., w - 2. * pad, h - head - 38. - tail),
+            r(
+                x + pad,
+                top + 2.,
+                w - 2. * pad,
+                b.bottom() - top - 4. - tail,
+            ),
         );
         let sheet = egui::ScrollArea::vertical()
-            .id_salt(("tabs", page as usize))
+            .id_salt(("tabs", page as usize, page == Page::Audio && self.audio_asr))
             .auto_shrink([false, false]);
         sheet.show(&mut sc, |ui| {
             let style = ui.style_mut();
@@ -486,8 +542,6 @@ impl Desk {
             } else {
                 t("正在测试…", "Testing…")
             }
-        } else if self.launch_protection != self.draft.stealth {
-            t("下次启动生效", "On restart")
         } else {
             ""
         };
@@ -623,8 +677,24 @@ impl Desk {
                     &[(false, t("中文", "Chinese")), (true, "English")],
                 );
             }
+            Page::Audio if self.audio_asr => {
+                self.recognition(ui, p, en);
+                ui.separator();
+                toggle(
+                    ui,
+                    p,
+                    t("双语转写", "Bilingual transcript"),
+                    &mut self.draft_double,
+                );
+                if !self.guiding
+                    && ui
+                        .button(t("服务状态与诊断", "Service diagnostics"))
+                        .clicked()
+                {
+                    self.page(Page::Help)
+                }
+            }
             Page::Audio => {
-                title(ui, p, t("输入设备", "Inputs"));
                 select(
                     ui,
                     p,
@@ -703,23 +773,6 @@ impl Desk {
                     self.outputs = asr::outputs();
                     self.devices = asr::devices()
                 }
-                if self.guiding {
-                    return;
-                }
-                ui.separator();
-                toggle(
-                    ui,
-                    p,
-                    t("双语转写", "Bilingual transcript"),
-                    &mut self.draft_double,
-                );
-                self.recognition(ui, p, en);
-                if ui
-                    .button(t("服务状态与诊断", "Service diagnostics"))
-                    .clicked()
-                {
-                    self.page(Page::Help)
-                }
             }
             Page::Model => {
                 if !self.demo {
@@ -732,7 +785,6 @@ impl Desk {
                         ),
                     )
                 }
-                self.recognition(ui, p, en);
                 ui.add_space(5.);
                 title(ui, p, t("回答偏好", "Answers"));
                 toggle(
@@ -814,29 +866,35 @@ impl Desk {
             Page::Files => self.files(ui, p, en),
             Page::Other => {
                 title(ui, p, t("共享与录屏", "Sharing and recording"));
-                let state = match self.protected {
-                    _ if self.demo => t("演示未启用", "Demo only"),
-                    Some(true) => t("已开启", "On"),
-                    Some(false) => t("已关闭", "Off"),
-                    None => t("无法确认", "Unknown"),
-                };
-                row(ui, p, t("当前窗口保护", "Current protection"), |ui| {
-                    ui.label(RichText::new(state).color(p.accent));
-                });
-                toggle(
-                    ui,
-                    p,
-                    t("下次启动保护窗口", "Protect on next launch"),
-                    &mut self.draft.stealth,
-                );
+                let mut on = self.protected == Some(true);
+                toggle(ui, p, t("隐身模式", "Capture protection"), &mut on);
+                if on != (self.protected == Some(true)) {
+                    self.set_protection(on);
+                }
                 subtle(
                     ui,
                     p,
-                    t(
-                        "完整退出后重启生效。仅共享目标文档，避免露出底层窗口。请在接收端核对。",
-                        "Applies on restart. Share only the intended document and check the receiver for exposed windows.",
-                    ),
+                    if self.demo {
+                        t("演示窗口不启用保护。", "Protection is off in this demo.")
+                    } else if self.protection_warning() {
+                        t(
+                            "保护未确认，请暂停共享。",
+                            "Protection unconfirmed. Pause sharing.",
+                        )
+                    } else {
+                        t(
+                            "立即生效。共享时请从接收端确认。",
+                            "Applies immediately. Check the receiver’s view.",
+                        )
+                    },
                 );
+                ui.separator();
+                title(ui, p, t("反馈", "Feedback"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(t("GitHub 提交问题", "GitHub Issues"), ISSUES);
+                    ui.separator();
+                    ui.hyperlink_to(t("小红书项目帖", "RedNote post"), REDNOTE);
+                });
                 ui.separator();
                 title(ui, p, t("快捷键与启动", "Shortcuts and startup"));
                 edit(
@@ -905,9 +963,15 @@ impl Desk {
                         }
                         self.probe_message(ui, p, role);
                     }
-                    if ui.button(t("配置服务", "Configure services")).clicked() {
-                        self.page(Page::Model);
-                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(t("语音识别", "Speech")).clicked() {
+                            self.page(Page::Audio);
+                            self.audio_asr = true;
+                        }
+                        if ui.button(t("回答模型", "Answer models")).clicked() {
+                            self.page(Page::Model);
+                        }
+                    });
                 }
                 title(ui, p, t("运行状态", "Runtime"));
                 if self.cfg.backend == "local" {
@@ -945,7 +1009,6 @@ impl Desk {
     }
     fn recognition(&mut self, ui: &mut Ui, p: Palette, en: bool) {
         let t = |a, b| label(en, a, b);
-        title(ui, p, t("语音识别（ASR）", "Speech recognition · ASR"));
         select(
             ui,
             p,
@@ -1189,6 +1252,13 @@ mod catalog_tests {
         for found in pattern.captures_iter(original) {
             let (_, [role, url, model]) = found.extract();
             if !url.is_empty() {
+                // Preserve the old Electron catalog. The native preview replaces
+                // the retired MiMo language and vision IDs, leaving ASR alone.
+                let model = match (role, url, model) {
+                    ("text-llm", crate::setup::MIMO, "mimo-v2.5-pro") => "mimo-v2.6-pro",
+                    ("vision", crate::setup::MIMO, "mimo-v2.5") => "mimo-v2.6-flash",
+                    _ => model,
+                };
                 expected.insert((role, url, model));
             }
         }

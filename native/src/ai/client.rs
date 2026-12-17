@@ -13,11 +13,18 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Answer,
+    Translation,
     Vision,
     Memo,
     Warm,
     TextTest,
     VisionTest,
+}
+
+impl Kind {
+    fn streaming(self) -> bool {
+        matches!(self, Self::Answer | Self::Translation)
+    }
 }
 
 pub(super) fn check(cancel: &AtomicBool) -> Result<(), String> {
@@ -51,24 +58,34 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
         url.set_path(&format!("{base}/chat/completions"));
     }
     let mut model = e.model.trim();
-    let mut body = json!({"messages":messages,"stream":kind==Kind::Answer});
+    let mut body = json!({"messages":messages,"stream":kind.streaming()});
     if !matches!(kind, Kind::Vision | Kind::VisionTest) {
-        body["temperature"] = json!(match kind {
-            Kind::TextTest => 0.,
-            Kind::Memo => 0.2,
-            _ => 0.5,
-        });
+        // A relay may use the same model name but reject provider-specific fields.
+        let official = url.scheme() == "https" && url.port().is_none();
+        let mimo = official
+            && url.host_str() == Some("api.xiaomimimo.com")
+            && matches!(
+                model,
+                "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
+            );
+        let translating = kind == Kind::Translation;
+        // MiMo 2.6 defaults to thinking mode and disallows custom sampling there.
+        if !mimo || translating {
+            body["temperature"] = json!(match kind {
+                Kind::TextTest => 0.,
+                Kind::Memo => 0.2,
+                _ => 0.5,
+            });
+        }
         if matches!(kind, Kind::TextTest | Kind::Warm) {
             body["max_tokens"] = json!(1);
         }
         if kind == Kind::Memo {
             body["max_tokens"] = json!(700);
         }
-        if url.scheme() == "https"
-            && url.host_str() == Some("api.deepseek.com")
-            && url.port().is_none()
-        {
-            // Preserve relay bodies, including when the model name happens to match.
+        if mimo && translating {
+            body["thinking"] = json!({"type":"disabled"});
+        } else if official && url.host_str() == Some("api.deepseek.com") {
             match model {
                 "deepseek-flash" | "deepseek-chat" => {
                     model = "deepseek-flash";
@@ -76,7 +93,10 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
                 }
                 "deepseek-v4-flash" | "deepseek-reasoner" => {
                     model = "deepseek-v4-flash";
-                    body["thinking"] = json!({"type":"enabled"});
+                    body["thinking"] = json!({"type":if translating {"disabled"} else {"enabled"}});
+                }
+                "deepseek-v4-pro" if translating => {
+                    body["thinking"] = json!({"type":"disabled"});
                 }
                 _ => {}
             }
@@ -112,10 +132,10 @@ impl Events {
     ) -> Result<bool, String> {
         // Buffer bytes, not lossy chunks. CRLF and multibyte characters may
         // both straddle network reads. Providers often omit the blank SSE line.
-        for part in bytes.split_inclusive(|&b| b == b'\n') {
+        for part in bytes.split_inclusive(|&b| matches!(b, b'\r' | b'\n')) {
             check(cancel)?;
             self.pending.extend_from_slice(part);
-            if !part.ends_with(b"\n") {
+            if !part.ends_with(b"\n") && !part.ends_with(b"\r") {
                 continue;
             }
             let line = std::str::from_utf8(&self.pending)
@@ -129,8 +149,17 @@ impl Events {
                 if !data.is_empty() {
                     let event: Value = serde_json::from_str(data).map_err(|_| INVALID)?;
                     if let Some(t) = content(&event)?.filter(|v| !v.is_empty()) {
-                        self.text.push_str(t);
-                        delta(t);
+                        // Some gateways repeat the completed message after streaming deltas.
+                        // Repeated delta tokens themselves are significant and must be kept.
+                        let t = if event["choices"][0]["delta"]["content"].is_string() {
+                            t
+                        } else {
+                            t.strip_prefix(&self.text).unwrap_or(t)
+                        };
+                        if !t.is_empty() {
+                            self.text.push_str(t);
+                            delta(t);
+                        }
                     }
                 }
             }
@@ -190,7 +219,7 @@ async fn send(
         }
         return Err(help::http(status, &detail));
     }
-    let stream = kind == Kind::Answer
+    let stream = kind.streaming()
         && !res
             .headers()
             .get("content-type")
@@ -224,11 +253,21 @@ async fn send(
         return Ok(events.text);
     }
     let value: Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
-    let text = content(&value)?.ok_or(NO_ANSWER)?.trim();
+    let text = content(&value)?;
+    let choice = &value["choices"][0];
+    // A one-token connectivity probe may end before a reasoning model emits text.
+    if matches!(kind, Kind::TextTest | Kind::Warm)
+        && text.is_none()
+        && choice["finish_reason"] == "length"
+        && choice["message"]["reasoning_content"].is_string()
+    {
+        return Ok(String::new());
+    }
+    let text = text.ok_or(NO_ANSWER)?.trim();
     if text.is_empty() && !matches!(kind, Kind::TextTest | Kind::Warm) {
         return Err(NO_ANSWER.into());
     }
-    if matches!(kind, Kind::Vision | Kind::Answer) {
+    if kind.streaming() || kind == Kind::Vision {
         delta(text);
     }
     Ok(text.to_owned())
@@ -312,6 +351,51 @@ mod tests {
             "file:///v1",
         ] {
             assert!(request(&endpoint(base, "deepseek-chat"), vec![], Kind::Answer).is_err());
+        }
+    }
+    #[test]
+    fn translation_stays_streaming_and_disables_supported_reasoning_only() {
+        let body = |url, model, kind| request(&endpoint(url, model), vec![], kind).unwrap().1;
+        let deepseek = "https://api.deepseek.com/v1";
+        let mimo = "https://api.xiaomimimo.com/v1";
+        for (model, id) in [
+            ("deepseek-chat", "deepseek-flash"),
+            ("deepseek-flash", "deepseek-flash"),
+            ("deepseek-reasoner", "deepseek-v4-flash"),
+            ("deepseek-v4-flash", "deepseek-v4-flash"),
+            ("deepseek-v4-pro", "deepseek-v4-pro"),
+        ] {
+            let tr = body(deepseek, model, Kind::Translation);
+            assert_eq!(tr["model"], id);
+            assert_eq!(tr["stream"], true);
+            assert_eq!(tr["thinking"]["type"], "disabled");
+        }
+        for model in [
+            "mimo-v2.6-flash",
+            "mimo-v2.6-pro",
+            "mimo-v2.6-pro-ultraspeed",
+        ] {
+            let tr = body(mimo, model, Kind::Translation);
+            assert_eq!(tr["model"], model);
+            assert_eq!(tr["stream"], true);
+            assert_eq!(tr["thinking"]["type"], "disabled");
+            for kind in [Kind::Answer, Kind::Memo, Kind::Warm, Kind::TextTest] {
+                let normal = body(mimo, model, kind);
+                assert!(normal.get("thinking").is_none());
+                assert!(normal.get("temperature").is_none());
+            }
+        }
+        for (url, model) in [
+            ("https://relay.invalid/v1", "deepseek-reasoner"),
+            ("https://api.xiaomimimo.com.example/v1", "mimo-v2.6-pro"),
+            ("https://api.xiaomimimo.com:111/v1", "mimo-v2.6-flash"),
+            (mimo, "custom"),
+            (deepseek, "custom"),
+        ] {
+            let tr = body(url, model, Kind::Translation);
+            assert_eq!(tr, body(url, model, Kind::Answer));
+            assert!(tr.get("thinking").is_none());
+            assert_eq!(tr["temperature"], 0.5);
         }
     }
     #[test]

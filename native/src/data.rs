@@ -111,7 +111,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             text: Endpoint::at("https://api.deepseek.com/v1", "deepseek-flash"),
-            vision: Endpoint::at("https://api.xiaomimimo.com/v1", "mimo-v2.5"),
+            vision: Endpoint::at("https://api.xiaomimimo.com/v1", "mimo-v2.6-flash"),
             realtime: Endpoint::at(
                 "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
                 "fun-asr-realtime",

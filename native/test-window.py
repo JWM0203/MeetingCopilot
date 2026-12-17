@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
         settings.write_bytes(win32crypt.CryptProtectData(value, "test", None, None, None, 1))
     def preferences():
         return json.loads(win32crypt.CryptUnprotectData(settings.read_bytes(),None,None,None,1)[1])
-    def smoke(expected, change, setup_phase=0, *, sample=False):
+    def smoke(expected, change, setup_phase=0, *, sample=False, tray=False):
         env = dict(os.environ, MC_NATIVE_HOME=folder)
         if sample:
             env.update(MC_ASR_OFFLINE="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
@@ -95,11 +95,11 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
             hwnd = found[0]
             time.sleep(.65)
             _,_,width,height=gui.GetClientRect(hwnd)
-            def check():
+            def check(on=expected):
                 val=c.c_ulong()
                 assert api.GetWindowDisplayAffinity(c.c_void_p(hwnd),c.byref(val)), "readback failed"
-                print("Expected", expected, "affinity", val.value, width, height,flush=True)
-                assert val.value == (17 if expected else 0)
+                print("Expected", on, "affinity", val.value, width, height,flush=True)
+                assert val.value == (17 if on else 0)
             check()
             def click(x,y):
                 point=win32api.MAKELONG(round(x*width/940),round(y*height/560))
@@ -119,14 +119,48 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                 finally:
                     if "--position-pointer" in sys.argv and gui.GetCursorPos() == target:
                         win32api.SetCursorPos(saved)
+            if tray:
+                # Post the exact shell callback to this process only. This
+                # exercises the overflow path even if Explorer hides the icon.
+                targets = []
+                def collect_tray(window, _):
+                    if (win32process.GetWindowThreadProcessId(window)[1] == p.pid
+                            and gui.GetClassName(window) == "tray_icon_app"):
+                        targets.append(window)
+                gui.EnumWindows(collect_tray, None)
+                assert len(targets) == 1
+                def right_click():
+                    for event in (wc.WM_RBUTTONDOWN, wc.WM_RBUTTONUP):
+                        gui.PostMessage(targets[0], 6002, 0, event)
+                    time.sleep(.6)
+                right_click()
+                click(755, 98)    # Settings
+                click(894, 69)    # More
+                click(897, 148)   # Live protection
+                check(not expected)
+                click(822, 531)   # Cancel the remaining draft
+                assert preferences()["stealth"] != expected
+                check(not expected)
+                right_click()
+                click(755, 161)   # Hide
+                target = gui.ClientToScreen(hwnd, (120, 110))
+                assert gui.WindowFromPoint(target) != hwnd, "Hide failed"
+                right_click()     # Reopen while hidden
+                assert gui.WindowFromPoint(target) == hwnd, "Tray restore failed"
+                check(not expected)
+                click(755, 199)   # Quit
+                assert p.wait(timeout=5) == 0
+                print("PASS: tray settings, live toggle, cancel, hide, restore and quit")
+                return
             if sample:
                 import psutil
                 worker = psutil.Process(p.pid)
                 assert preferences()["backend"] == "local-realtime"
                 assert not (Path(folder) / "sessions.json").exists()
                 click(851, 28)  # Preferences
-                click(751, 69)  # Models
-                click(615, 214)  # Bundled speech, no capture
+                click(680, 69)  # Audio
+                click(821, 114)  # Speech recognition
+                click(615, 208)  # Bundled speech, no capture
                 deadline = time.monotonic() + 90
                 while worker.children() and time.monotonic() < deadline:
                     time.sleep(.2)
@@ -172,14 +206,13 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                     time.sleep(1.15)
                     assert window_classes() == baseline, "New window on hover"
                 click(800,29)
-                click(875,140)
-                if "--check-compositor" in sys.argv:
-                    assert window_classes() == baseline, "New window with shield menu"
-                    for x,y in ((680,100),(320,300)):
-                        sample_marker(hwnd,(round(x*width/940),round(y*height/560)),expected)
-                print("saved preference", preferences()["stealth"],flush=True)
-                check()
+                check(not expected)
                 assert preferences()["stealth"] != expected, "toggle was not persisted"
+                if "--check-compositor" in sys.argv:
+                    assert window_classes() == baseline, "New window on shield click"
+                    for x,y in ((680,100),(320,300)):
+                        sample_marker(hwnd,(round(x*width/940),round(y*height/560)),not expected)
+                print("saved preference", preferences()["stealth"],flush=True)
             elif "--check-compositor" in sys.argv:
                 def appearance(alpha, frost):
                     cfg = preferences()
@@ -222,6 +255,10 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
         seed(True, setup=False)
         smoke(True,False,1)
         smoke(True,False,2)
+    if "--check-tray" in sys.argv:
+        for on in (False, True):
+            seed(on, trayNoticeShown=True)
+            smoke(on, False, tray=True)
     if "--check-local-asr" in sys.argv:
         seed(False, backend="local-realtime", localModel="paraformer-zh-streaming", language="zh")
         smoke(False, False, sample=True)

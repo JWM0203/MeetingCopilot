@@ -28,7 +28,7 @@ pub enum Menu {
     Size,
     Opacity,
     History,
-    Privacy,
+    Tray,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hint {
@@ -99,6 +99,7 @@ pub struct Desk {
     pub cursor: Option<usize>,
     pub double: bool,
     pub draft_double: bool,
+    pub audio_asr: bool,
     pub notice: String,
     pub expires: u64,
     pub undo: Option<(usize, Session)>,
@@ -132,7 +133,7 @@ pub struct Desk {
     pub scroll_end: bool,
     pub settings_message: String,
     pub index_seq: u64,
-    pub launch_protection: bool,
+    pub requested_protection: bool,
     pub probe_seq: u64,
     pub checked: Option<(usize, Config)>,
 }
@@ -188,7 +189,7 @@ impl Desk {
             } else {
                 Hint::upgrade(&cfg, false)
             },
-            launch_protection: cfg.stealth,
+            requested_protection: cfg.stealth,
             checked: None,
             probe_seq: 0,
             draft: cfg.clone(),
@@ -216,6 +217,7 @@ impl Desk {
             cursor: None,
             double: false,
             draft_double: false,
+            audio_asr: false,
             notice: String::new(),
             expires: 0,
             undo: None,
@@ -278,15 +280,45 @@ impl Desk {
             &self.cfg
         }
     }
+    // The OS readback drives the shield. Keep the live choice independent
+    // from unrelated unsaved edits, even if saving preferences fails.
+    pub fn set_protection(&mut self, enabled: bool) {
+        if self.demo {
+            self.note(self.t("演示不启用窗口保护", "Protection unavailable in demo"));
+            return;
+        }
+        match platform::protect(self.hwnd, enabled) {
+            Ok(actual) => {
+                self.requested_protection = actual;
+                self.protected = Some(actual);
+                self.draft.stealth = actual;
+                self.cfg.stealth = actual;
+                if actual && self.hint == Some(Hint::Tray) {
+                    self.hint = None;
+                }
+                if self.cfg.save().is_err() {
+                    self.note(self.t(
+                        "当前状态已生效，无法保存到下次启动",
+                        "Applied now. Could not save for next launch.",
+                    ));
+                }
+            }
+            Err(error) => {
+                self.requested_protection = enabled;
+                self.protected = platform::protected(self.hwnd);
+                self.note(error);
+            }
+        }
+    }
     pub fn protection_warning(&self) -> bool {
-        !self.demo && self.protected != Some(self.launch_protection)
+        !self.demo && self.protected != Some(self.requested_protection)
     }
     pub fn queue_tray_hint(&mut self, tray_available: bool) {
         if !self.demo
             && !self.hidden
             && self.hint.is_none()
             && !self.cfg.tray_notice_shown
-            && !self.launch_protection
+            && !self.requested_protection
             && !self.cfg.stealth
             && self.protected == Some(false)
             && tray_available
@@ -308,7 +340,7 @@ impl Desk {
         }
         self.hint.filter(|hint| match hint {
             Hint::Upgrade => !self.cfg.setup,
-            Hint::Tray => !self.launch_protection && !self.cfg.stealth,
+            Hint::Tray => !self.requested_protection && !self.cfg.stealth,
         })
     }
     pub fn mark_hint_shown(&mut self, hint: Hint) {
@@ -385,6 +417,9 @@ impl Desk {
         self.menu = None;
         self.page = Some(p);
         self.settings_message.clear();
+        if p == Page::Audio {
+            self.audio_asr = self.guiding || asr::validate_config(&self.draft).is_err();
+        }
         if p == Page::Audio && !self.demo {
             self.preview_mic = self.draft.mic.clone();
             self.preview_output = self.draft.output.clone();
@@ -532,7 +567,8 @@ impl Desk {
         }
         if !self.inputs[i].active() {
             if !self.demo && asr::validate_config(&self.cfg).is_err() {
-                self.page(Page::Model);
+                self.page(Page::Audio);
+                self.audio_asr = true;
                 return;
             }
             self.previews = Default::default();
@@ -1430,7 +1466,7 @@ mod tests {
     fn tray_hint_waits_for_restore_and_requires_confirmed_protection_off() {
         let mut d = fixture();
         d.cfg.stealth = false;
-        d.launch_protection = false;
+        d.requested_protection = false;
         d.protected = Some(false);
         d.queue_tray_hint(true);
         assert_eq!(d.hint, None);
@@ -1438,7 +1474,7 @@ mod tests {
         d.queue_tray_hint(false);
         assert_eq!(d.hint, None);
         for (requested, actual) in [(true, Some(false)), (false, None), (false, Some(true))] {
-            d.launch_protection = requested;
+            d.requested_protection = requested;
             d.protected = actual;
             d.queue_tray_hint(true);
             assert_eq!(d.hint, None);
@@ -1756,7 +1792,7 @@ mod tests {
             d.demo = false;
             d.toggle_transcription();
             d.demo = true;
-            assert!(d.page == Some(Page::Model));
+            assert!(d.page == Some(Page::Audio) && d.audio_asr);
             assert!(!d.inputs.iter().any(Input::active));
         }
     }
@@ -1799,10 +1835,10 @@ mod tests {
         assert!(d.inputs[0].active());
     }
     #[test]
-    fn launch_protection_failure_remains_visible_after_changing_preference() {
+    fn requested_protection_failure_remains_visible_after_changing_preference() {
         let mut d = fixture();
         d.demo = false;
-        d.launch_protection = true;
+        d.requested_protection = true;
         d.protected = Some(false);
         d.cfg.stealth = false;
         assert!(d.protection_warning());
