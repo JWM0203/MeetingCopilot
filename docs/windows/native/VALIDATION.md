@@ -6,20 +6,20 @@ Local Windows 11 x64 checks, 2026-12-17. The native client is developed on `code
 
 | Area | Evidence | Limits |
 |---|---|---|
-| Rust | 66 default library tests and 35 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Nine opt-in tests cover Windows composition, real devices and model files. The table combines checks from this preview series. |
-| Windows | All 11 platform tests passed, including three opt-in tests. Covered display-affinity readback, glass changes, rectangle selection and cancellation, in-memory JPEG crop, shortcut validation, event wake-up, DPAPI rejection of malformed input and startup command quoting. | No sign-in registry edits. Real hotkey conflicts, mixed-DPI region drags and tray clicks still require a human test. |
+| Rust | 70 default library tests and 35 desktop tests passed with the checked-in lock file. Formatting and Clippy passed with warnings denied. | Nine opt-in tests cover Windows composition, real devices and model files. The table combines checks from this preview series. |
+| Windows | All 12 platform tests passed, including three opt-in tests. Covered display-affinity readback, glass changes, rectangle selection and cancellation, in-memory JPEG crop, shortcut validation, event wake-up, DPAPI rejection of malformed input and startup command quoting. | No sign-in registry edits. Real hotkey conflicts, mixed-DPI region drags and physical tray clicks still require a human test. |
 | Input and speech | Thirty-four default ASR tests passed. Local HTTP and WebSocket fixtures checked headers, task framing, end-of-stream flush, silence and error handling. Independent stop flags, resampling, startup failure and speech detection were exercised. | See the device and paid Bailian sample checks below. MiMo requests were tested against a loopback fixture. |
 | Local speech inference | One opt-in test was run with each of four cached models. The bundled 1.38-second Chinese utterance was queued before the model loaded. The synthetic input ended and the production decoder drained the queue. All four returned “测试” with optional punctuation. | Paraformer also returned a partial. Paraformer, Fun-ASR-Nano and MOSS used CUDA. Whisper used a cached **large-v3** override with CPU INT8. The default **large-v3-turbo** checkpoint remains unverified. This is a smoke test, not an accuracy benchmark. |
-| Models and files | All 18 AI tests passed including one opt-in inference protocol check. Covered streaming, cancellation, proxy separation, provider errors, prompts, memo, prewarm, PDF/DOCX/text, scoped retrieval and index invalidation. | Provider tests used local fixtures. A synthetic ONNX model tested the embedding interface and normalization. E5 relevance remains unmeasured. |
+| Models and files | 20 default AI tests passed. An earlier opt-in run covered the embedding protocol. Covered streaming, cancellation, proxy separation, provider errors, prompts, memo, prewarm, PDF/DOCX/text, scoped retrieval and index invalidation. | The automated provider tests use local fixtures. See the short live checks below. A synthetic ONNX model tested the embedding interface and normalization. E5 relevance remains unmeasured. |
 | Sessions | Tests cover optional legacy fields, malformed input, speaker separation, delayed results, cancellation, switching meetings, delete/undo, changing ASR providers before saving and retaining protection warnings. | Legacy credentials are entered again. Use a copy of the old sessions file. A new profile can coexist with the old app. |
-| Controls and setup | Tested slider dragging and release, all four presets with English and Chinese labels, the independent blur toggle, setup progress across restarts, saved test results, key changes, the 200-answer limit and cancellation of automatic translation changes. A catalog test compares all nine built-in role/endpoint/model triples with the original TypeScript directory. | A connection verdict only covers the tested settings. A saved timestamp is historical. The explicit cloud speech sample may incur charges. |
+| Controls and setup | Tested slider dragging and release, all four presets with English and Chinese labels, the independent blur toggle, setup progress across restarts, saved test results, key changes, the 200-answer limit and cancellation of automatic translation changes. A catalog test compares the nine presets to the TypeScript catalog, accounting for the new MiMo 2.6 text and vision models. | A connection verdict only covers the tested settings. A saved timestamp is historical. The explicit cloud speech sample may incur charges. |
 | Automatic language | Six Python tests covered language and cache selection. Three additional tests covered partial buffers, silence and adjacent utterances. One Rust test covered stream independence, interim speech and the 1,200 ms threshold. An additional offline large-v3 test switched from “Test” to “测试” within one model process. | This is a two-clip check. Code-switching accuracy in live conversations and the default checkpoint remain open. |
 | Existing desktop | `npm run verify` passed with 567 tests, type checks and build. `npm run test:python` passed with ten tests. | These cover the Electron client and shared helpers. |
 | Packaging | The unsigned preview was installed twice in an isolated path containing spaces and Chinese characters. All nine payload files matched the ZIP. The installed program launched on a temporary profile. Uninstall preserved an unrelated file. | The `/SMOKE` mode skips Start menu and uninstall registry integration. Reinstalling the same build does not certify upgrades from another version. |
 
 ## Local build measurements
 
-The x64 preview installer measured 3,760,491 bytes (3.59 MiB), the portable ZIP 5,012,987 bytes (4.78 MiB), and the application executable 10,994,688 bytes (10.49 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
+The x64 preview installer measured 3,763,751 bytes (3.59 MiB), the portable ZIP 5,016,318 bytes (4.78 MiB), and the application executable 10,998,272 bytes (10.49 MiB). Both distribution SHA-256 values were recalculated against the generated manifest. These sizes exclude model weights and Python runtimes.
 
 An earlier normal-mode launch used an empty isolated profile with setup completed, protection enabled and global shortcuts disabled. A visible window was detected after 273 ms. Three four-second idle samples showed a 138.9 MiB working set, 170.1 MiB private bytes and no child processes. A visible window does not establish readiness for input or model inference. These observations do not establish a performance improvement over the legacy client.
 
@@ -42,7 +42,7 @@ All live input tests used local inference, isolated profiles, disabled cloud cre
 | System audio | Low-level playback through the Windows default output reached WASAPI loopback, the cached Paraformer model, the visible transcript and the meeting history as “对方 · 测试” before pause. After pause and restart a second short phrase survived an immediate pause during cold startup. |
 | English | On the English UI with the cached Whisper large-v3 override, playback of the English clip appeared as “Them · Test”. The new-meeting title remained in English after the first result. |
 | Mic only and combined | In Mic only mode the physical mic meter responded with the system switch off. With both streams open, one playback produced only the system result. A later dual cold-start run returned the system phrase plus one unrelated microphone result. Its source is unknown. No microphone audio was retained. This needs a controlled near-end and far-end test before release. A separate injected near-end fixture passed through the production microphone processor with a silent reference, then the cached decoder, returning “测试” tagged as the local speaker after immediate pause. This does not establish live near-end voice quality. |
-| Local sample | In Models, Test speech returned the expected Chinese words for Paraformer, Fun-ASR-Nano, MOSS and Whisper large-v3. No trial created a sessions file. On this machine a cold Nano trial took roughly 48 s. |
+| Local sample | Test speech returned the expected Chinese words for Paraformer, Fun-ASR-Nano, MOSS and Whisper large-v3. No trial created a sessions file. On this machine a cold Nano trial took roughly 48 s. |
 | Cloud sample | Real Bailian fun-asr-realtime returned “测试” with optional punctuation using a matching workspace endpoint and key. Verified both the decoder and the packaged Test speech control. Only the bundled sample was sent. No credentials, endpoint identifiers or meeting content are included in this report. |
 | Stream and HTTP fixtures | Delayed final messages were consumed while input was stalled. Silent streams stayed closed. Tests covered idle closure, reopening, failed handshakes, language selection, segment WAV payloads and empty replies. The MiMo service itself was not called. |
 
@@ -59,15 +59,34 @@ The microphone now uses [Sonora 0.3.0](https://docs.rs/crate/sonora/0.3.0) in th
 
 The room test is ignored by default and requires `MC_PLAY_TEST_SIGNAL=1` in addition to explicitly selecting `asr::input::room_test::real_room_echo`. Run only with permission to use the microphone and play sound. `MC_ROOM_MIC` optionally names the endpoint. Use the standard offline test suite for silent verification.
 
+## Short live model checks
+
+[An isolated packaged session](translation.png) contained a single synthetic question, “What is the capital of France?” The translation appeared in Chinese as “法国的首都是什么？” Clicking the original line returned an answer identifying Paris. Both requests used the configured official DeepSeek V4 Flash route. The request tests check that translation explicitly disables thinking and retains streaming. The answer policy stays independent. Custom service URLs do not inherit provider-specific thinking flags.
+
+A separate native client request sent a generated solid blue 256 × 256 image to MiMo V2.6 Flash. The model identified blue. The test did not capture the desktop. No meeting content or device audio was used. These short checks do not cover a full screen selection through a live vision provider, long sessions, network failure or billing accuracy.
+
 ## The shield and screen sharing
 
-The top bar has a single shield icon. The preference in the popover takes effect after a full exit. A dot marks a pending change. Windows readback determines the current state independently. The HTML and Rust demos cannot verify protection.
+The top bar has a single shield icon. Clicking it changes the existing window immediately and persists the preference. The switch under More shares this action. The icon reflects Windows readback. The HTML and Rust demos cannot verify protection.
 
-The Windows test starts the built app with an isolated profile and disabled global shortcuts. It posts pointer events to that window alone, toggles the shield and relaunches. The three affinity readings were 17, 0 and 17. The setting survived each restart. The app window kept its original value immediately after each toggle.
+The Windows test starts the built app with an isolated profile and disabled global shortcuts. It posts pointer events to that window alone, toggles the shield and relaunches. The three affinity readings were 17, 0 and 17. The setting survived each restart. The same window also switched immediately on both clicks. An extra packaged test posts right-button messages directly to the app’s tray callback window. It opened Settings, toggled protection in More, canceled the draft, hid the window, restored the menu with a right-click and quit normally. It passed starting with each protection setting. This does not exercise physical Explorer icon hit testing. Checked the [English](tray-en.png) and [Chinese](tray.png) tray menus and the Audio, Models and More pages. The GitHub issue link reached sign-in. The public RedNote URL matched the README but redirected to a 404 page in the signed-out HTTP check. No feedback was sent.
 
-The opt-in compositor check waits for hover, opens the shield popup and compares visible top-level windows with the startup set. The only additional baseline window is winit's untitled thread event target. No new top-level window appeared. Two system-color patches were placed behind the test surface in turn. The GDI probe read one pixel each under the menu and main panel. Both locations followed the underlying patch with protection enabled. Neither followed it with protection disabled. No captured frames or user pixels were saved. This covers one local Windows capture path.
+The opt-in compositor check waits for hover, clicks the shield and compares visible top-level windows with the startup set. The only additional baseline window is winit's untitled thread event target. No new top-level window appeared. Two system-color patches were placed behind the test surface in turn. The GDI probe read one pixel each at two positions in the main panel. Both locations followed the underlying patch with protection enabled. Neither followed it with protection disabled. No captured frames or user pixels were saved. This covers one local Windows capture path.
 
-### Receiver and recording results
+### Live toggles, settings drag and tray menu
+
+The current preview passed two local, video-only monitor shares with real browser peers, each with 31 numbered stages. The shield went off → on → off → on in the same process. Both tests moved the settings header 30 physical pixels right and 15 down with the mouse. They also covered hover, the in-window tray menu, the ASR dropdown, keyboard navigation and two hide/restore cycles.
+
+| Sender → receiver | Decoded WebM frames | Independent desktop MP4 frames | Protected content detected |
+|---|---:|---:|---|
+| Chrome 158 → Edge 142 | 417 | 347 | None |
+| Edge 142 → Chrome 158 | 418 | 347 | None |
+
+A synthetic blue backing and a moving white marker identify each stage in both recordings. The test checks every protected frame, including the drag path. Both backends can record a software cursor. The detector separately counts a small cursor-shaped change only at the six known drag positions, with a two-pixel edge tolerance. It counted 19 receiver frames and 15 desktop frames with a cursor. No other outliers were observed in protected phases. The default test without a drag still rejects any unexpected pixel. The unprotected control was visible each time. The tray check signals the app's callback directly. It does not hide Explorer's icon, a system pointer or external links.
+
+Earlier test attempts stopped on a GPU overlay and ambiguous stage changes. The final harness raises only its own fixture and rechecks overlap. It draws the marker in a single blit and waits for the off marker to be committed before clicking the shield. Both runs above used that harness.
+
+### Earlier receiver and recording results
 
 The initial monitor test reproduced a solid black rectangle after hide and restore despite display affinity 17. Protected hide now uses DWM cloaking and disables keyboard input on the hidden surface. The tray and hotkey event windows remain active. The regression uses two pairs of targeted F24 hotkey messages to the test process and checks local hit testing, input state, receiver video and the decoded recordings after each transition. It does not press a physical key or change the live shortcut settings.
 
@@ -78,7 +97,7 @@ The packaged normal app ran with a temporary profile on one Windows 11 display a
 | Chrome 158.0.8127.108 → Edge 142.0.3595.53 | App visible, 226 decoded frames | 225 frames, no app pixels detected | 186 frames, no app pixels detected |
 | Edge 142.0.3595.53 → Chrome 158.0.8127.108 | App visible, 225 decoded frames | 225 frames, no app pixels detected | 186 frames, no app pixels detected |
 
-The recordings contained all 17 marker positions covering the main window, hovering, shield, opacity and frost controls, settings, ASR dropdown, keyboard navigation and two hide/restore cycles. The detector compares the central panel against the backing with a per-channel compression tolerance of 36. Even a single outlying pixel fails the monitor check. A pointer appeared in one earlier trial and triggered the detector. The fixture now tries to position the panel away from the pointer. The tests leave the user's mouse settings unchanged.
+The earlier recordings contained all 17 marker positions covering the main window, hovering, shield, opacity and frost controls, settings, ASR dropdown, keyboard navigation and two hide/restore cycles. The detector compares the central panel against the backing with a per-channel compression tolerance of 36. Even a single outlying pixel fails the monitor check. A pointer appeared in one earlier trial and triggered the detector. The fixture now tries to position the panel away from the pointer. The tests leave the user's mouse settings unchanged.
 
 A separate Chrome-to-Edge monitor test began at the application's default 55% with blur active. It switched blur off and back on, then selected 15%, 80%, 100% and 55%. Each step checked the saved settings. All 23 markers were present in the final protected recordings. All 292 receiver frames and 242 desktop frames passed. An earlier click did not change the saved blur value, so that attempt was discarded. Another attempt detected the tip of the mouse arrow in one receiver frame. Both conditions remain test failures.
 
@@ -110,18 +129,20 @@ Close the demo before running the interactive checks. The smoke harness needs Py
 ```powershell
 $python = 'C:/ProgramData/miniconda3/python.exe'
 ./native/test-package.ps1 -PackageDirectory $package.FullName -Python $python
-& $python ./native/test-window.py $exe --check-compositor
+& $python ./native/test-window.py $exe --check-compositor --check-tray --position-pointer
 ./native/record-demo.ps1 -Executable $exe
 ```
 
-For an additional packaged decoder check, install psutil and cache Chinese Paraformer in the configured FunASR environment. Stop any manually managed streaming server on port 10097 first. Run `& $python ./native/test-window.py $exe --check-local-asr --position-pointer` on a dedicated desktop. The extra step opens Models, runs the bundled utterance, checks the saved verdict and ensures no meeting history was created. It uses no audio device.
+For an additional packaged decoder check, install psutil and cache Chinese Paraformer in the configured FunASR environment. Stop any manually managed streaming server on port 10097 first. Run `& $python ./native/test-window.py $exe --check-local-asr --position-pointer` on a dedicated desktop. The extra step opens Audio → Speech recognition, runs the bundled utterance, checks the saved verdict and ensures no meeting history was created. It uses no audio device.
 
-The local video check needs installed Chrome and Edge, Playwright, pywin32, NumPy, OpenCV and an FFmpeg build with `ddagrab` and libx264. Use an isolated single-display test session without personal content or notifications. It opens a browser with automatic source selection, creates temporary application profiles, registers F24 for the monitor test and stores recordings locally. Close other overlays and leave the pointer outside the test area. Check the protection-off control, every receiver replay and the paired desktop recording. A direct app-window run intentionally reports any backing exposure separately from content leaks.
+The local video check needs installed Chrome and Edge, Playwright, pywin32, NumPy, OpenCV and an FFmpeg build with `ddagrab` and libx264. Use an isolated single-display test session without personal content or notifications. It opens a browser with automatic source selection, creates temporary application profiles, registers F24 for the monitor test and stores recordings locally. Close other overlays and leave the pointer outside the test area. Use a fresh output folder for each `--live` run. This option moves the physical pointer to drag the test window and releases the mouse button in a cleanup block. Run it only on an unattended test desktop. Check the protection-off control, every receiver replay and the paired desktop recording. A direct app-window run intentionally reports any backing exposure separately from content leaks.
 
 ```powershell
 $checks = Join-Path $package.FullName 'screen-checks'
 & $python -B ./native/tests/test-share.py $exe $checks
 & $python -B ./native/tests/test-share.py $exe $checks --edge
+& $python -B ./native/tests/test-share.py $exe (Join-Path $checks 'live-chrome') --live
+& $python -B ./native/tests/test-share.py $exe (Join-Path $checks 'live-edge') --live --edge
 & $python -B ./native/tests/test-share.py $exe $checks --appearance
 & $python -B ./native/tests/test-share.py $exe $checks --document
 & $python -B ./native/tests/test-share.py $exe $checks --window
@@ -129,7 +150,7 @@ $checks = Join-Path $package.FullName 'screen-checks'
 
 ## Optional model runtimes
 
-Use **Audio → Python** to select the interpreter for the selected ASR model. Leave it blank to use separate interpreter overrides. A manually managed compatible local streaming server on loopback port 10097 takes precedence for realtime models. Confirm its model and owner before use. App-managed services use an ephemeral loopback port.
+Use **Audio → Speech recognition → Python** to select the interpreter for the selected ASR model. Leave it blank to use separate interpreter overrides. A manually managed compatible local streaming server on loopback port 10097 takes precedence for realtime models. Confirm its model and owner before use. App-managed services use an ephemeral loopback port.
 
 | Task | Environment variable | Dependencies |
 |---|---|---|

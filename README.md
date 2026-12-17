@@ -21,7 +21,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 The new Windows x64 client can be built and tried alongside the existing app. **This is a local preview.** The downloads below still point to the published Electron release. The macOS client remains unchanged.
 
-![The Rust desktop switches between transcription, focus mode, light theme and the shield menu](docs/windows/native/meeting.gif)
+![The Rust desktop switches between transcription, focus mode, light theme and the tray menu](docs/windows/native/meeting.gif)
 
 These animations come from the Rust app's offline demo. It uses a fictional meeting, scripted answers and a rendered backdrop. It leaves the microphone, saved meetings, model services and screen capture protection off. See the [full-size window](docs/windows/native/meeting.png) or save the [interactive HTML prototype](docs/prototypes/meeting-desk/index.html) locally to explore the layout.
 
@@ -40,8 +40,8 @@ In normal mode, **Test locally** shows input levels and active microphone proces
 
 ### If the transcript is blank
 
-1. **Prefs → Models → Test speech** runs the selected recognizer on a bundled voice saying “测试” or “Test”. The result appears only in settings. No input device opens. Cloud engines receive the sample and may charge for it. Use the endpoint and key for the same Bailian workspace.
-2. **Prefs → Audio → Test locally** checks the input meters on this computer. Play meeting audio and check the system meter, then speak and check the microphone meter. If the meeting uses headphones or external speakers, select the same output device here.
+1. **Prefs → Audio → Speech recognition → Test speech** runs the selected recognizer on a bundled voice saying “测试” or “Test”. The result appears only in settings. No input device opens. Cloud engines receive the sample and may charge for it. Use the endpoint and key for the same Bailian workspace.
+2. **Prefs → Audio → Inputs → Test locally** checks the input meters on this computer. Play meeting audio and check the system meter, then speak and check the microphone meter. If the meeting uses headphones or external speakers, select the same output device here.
 
 **On start** defaults to **System audio**. Other apps using that output may also appear under **Them**. Choose **Mic only** for an in-person conversation or **System + mic** for both speakers. Save, then use Play or Space to start and pause. The mic icon and `M` independently toggle your voice, labeled **Me**. A cloud ASR engine receives audio from the enabled inputs.
 
@@ -49,10 +49,14 @@ The transcript pane reports loading, connection and signal status. Local models 
 
 ### During a meeting
 
-1. Open the gear and choose an ASR engine under **Models** or **Audio**. For transcription alone, leave the answer model blank. Choose the inputs you need and save. Saving a new microphone while recording attempts a device switch. Restart the affected input yourself after disconnection, a capture failure or a change of ASR route.
+1. Open the gear and choose an engine under **Audio → Speech recognition**. Audio contains input, speech and bilingual transcript settings. Models covers answers, translation and vision. For transcription alone, leave the answer model blank. Choose the inputs you need and save. Saving a new microphone while recording attempts a device switch. Restart the affected input yourself after disconnection, a capture failure or a change of ASR route.
 2. Select an utterance or drag across lines to ask about a passage. The answer starts with a short lead. Choose **Full** for the rest. Press `F` to focus, `T` to translate or `/` to ask a follow-up. You can cancel a response during generation.
 3. Use the plus button to add a résumé or job description, or ask about a screen region. **Files** lets you select a library folder and narrow its scope for this meeting. Use the meeting menu to switch, rename, export, delete or undo deletion.
-4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click the shield to see the current state and change the next-launch preference. A small dot marks a pending change. Fully quit and reopen to apply it. Hiding and restoring the window leaves protection unchanged.
+4. The **shield between opacity and the gear** stays visible. A check means Windows reports protection on, a slash means off and a question mark means unconfirmed. Click once to toggle and remember your choice immediately. **Settings → More** reflects the same state. Canceling other edits leaves this choice in effect. **Turning protection off can expose the window immediately.**
+5. Drag the settings header or the exposed part of the main panel to move the whole window. Click the exposed area to return to the meeting. Right-click the system tray icon to open an [in-window menu](docs/windows/native/tray-en.png) for settings, audio and speech, hide or quit. Left-click to restore the window.
+6. Use **Settings → More → Feedback** for GitHub Issues or the RedNote project post. The app only opens the link. Remove credentials and meeting content before posting.
+
+**Translation and answers.** Configure a text provider under Models. Hover over a line and click its translation icon, or press `T` to translate the latest and subsequent lines into Chinese. Click the original line to request an answer. Translation disables thinking on supported official DeepSeek and MiMo models. Answers keep their usual reasoning settings. See [a packaged run with a synthetic English question, its Chinese translation and a reply](docs/windows/native/translation.png).
 
 **Microphone processing** starts with capture. Echo cancellation uses a local reference from the selected output device even when system transcription is off. It uses the Windows default if no output was selected. The reference is kept out of the recognition stream. Noise reduction and adaptive digital gain affect the microphone only and leave system volume unchanged. If the reference is unavailable, **Settings → Audio** shows the two remaining effects. Reopen the microphone after restoring the device.
 
@@ -73,7 +77,7 @@ The transcript pane reports loading, connection and signal status. Local models 
 
 ### Local and cloud speech recognition
 
-![The four ASR choices, shared Audio and Models settings and the library](docs/windows/native/models.gif)
+![The four speech recognition options in Audio and the library](docs/windows/native/models.gif)
 
 | Route | Model or provider | Requirements |
 |---|---|---|
@@ -100,7 +104,7 @@ Run `MeetingCopilot.exe` in `release/native/<timestamp>/portable` with its neigh
 
 The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
 
-See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Bailian returned a transcript for a bundled sample. Cross-device meetings, sustained dual-input capture, live MiMo and production answers still need validation.
+See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Short live samples passed with Bailian for speech, DeepSeek for translation and answers, and MiMo for vision. Cross-device meetings, sustained dual-input capture and live MiMo segment transcription still need validation.
 
 ## 0.2.0-beta.2 — released November 2, 2026
 
@@ -115,7 +119,7 @@ See the [validation record and model setup](docs/windows/native/VALIDATION.md) a
 
 Thanks to [@Lupine666](https://github.com/Lupine666) for the local multi-document RAG, index management, per-session scope and answer references contributed in [PR #3](https://github.com/JWM0203/MeetingCopilot/pull/3). This release is based on that contribution with review, fixes and integration, not a direct merge of the original PR. Thanks also to [@rcdfrd](https://github.com/rcdfrd) for the DeepSeek thinking-control and model-migration compatibility fixes proposed in [PR #4](https://github.com/JWM0203/MeetingCopilot/pull/4), which informed this update; that PR was not directly merged.
 
-## Update notice: protection changes apply on next launch
+## The released Electron client still applies protection changes on next launch
 
 Capture protection defaults to **ON for new profiles or a missing preference**; an existing explicit OFF choice is preserved. The toolbar separates **current runtime state** from **next-launch preference**. Changing the preference only saves it: it does not change protection now, restart the app, or rebuild the window. After saving, finish your current work, choose **Quit** (not Hide/minimize to tray), then reopen the app to apply it. Until then, the current state is unchanged.
 
