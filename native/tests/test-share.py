@@ -320,13 +320,17 @@ def fixture(folder, on):
                         hr = c.windll.dwmapi.DwmGetWindowAttribute(
                             c.c_void_p(above), 14, c.byref(cloaked), c.sizeof(cloaked)
                         )
-                        if retry and hr == 0 and not cloaked.value and gui.GetClassName(above) == "CEF-OSC-WIDGET":
-                            # A GPU recording overlay can reorder itself when capture starts.
-                            # Re-raise only our two test windows, then recheck the entire stack.
+                        if (retry and hr == 0 and not cloaked.value and gui.GetClassName(above)
+                                in ("CEF-OSC-WIDGET", "CodexComputerUseCursorOverlay")):
+                            # Recording and cursor overlays can reorder themselves during a run.
+                            # Raise only our test surfaces, then recheck the entire stack once.
                             gui.SetWindowPos(hwnd, wc.HWND_TOPMOST, 0, 0, 0, 0,
                                              wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
                             gui.SetWindowPos(patch, hwnd, 0, 0, 0, 0,
                                              wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
+                            if popup:
+                                gui.SetWindowPos(popup, wc.HWND_TOPMOST, 0, 0, 0, 0,
+                                                 wc.SWP_NOMOVE | wc.SWP_NOSIZE | wc.SWP_NOACTIVATE)
                             idle(0.05)
                             return guard(False)
                         assert hr == 0 and cloaked.value, (
@@ -647,7 +651,13 @@ def inspect_frames(cap, path, drag_origin, tray_origin=None):
                     else:
                         phase.setdefault("unclassified", []).append([x, y, width, height, changed])
                 if opt.live and changed > 0:
-                    phase.setdefault("firstChange", phase["frames"])
+                    if "firstChange" not in phase:
+                        # Retain numeric diagnostics even when verification discards the video.
+                        roi = img[PAD - 8 : -10, 10:-10]
+                        out = cv2.bitwise_not(cv2.inRange(roi, (161, 114, 0), (233, 186, 61)))
+                        x0, y0, w0, h0 = cv2.boundingRect(out)
+                        phase["observedBounds"] = [x0 + 10, y0 + PAD - 8, w0, h0]
+                        phase["firstChange"] = phase["frames"]
                     phase["lastChange"] = phase["frames"]
                 phase["maxChangedPixels"] = max(phase["maxChangedPixels"], changed)
     assert len(counts) > 12, "Empty/frozen recording"
