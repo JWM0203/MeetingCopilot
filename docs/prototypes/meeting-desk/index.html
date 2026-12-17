@@ -442,7 +442,8 @@ document.querySelectorAll('[data-tip]').forEach(b=>name(b,b.dataset.tip));
 function notice(text){clearTimeout(toastTimer);toast.textContent=text;toast.hidden=false;toastTimer=setTimeout(()=>toast.hidden=true,1800)}
 const root=document.documentElement, shade=$('#shade'), sheet=$('#sheet'), dock=$('#dock');
 const prefs={opacity:55,scene:'lake',frost:true,continuous:true,vision:false,hud:false,quiet:true,
- device:'系统默认',asr:'FunASR · 本地',llm:'DeepSeek Flash',imageModel:'MiMo V2.5'};
+ device:'系统默认',asr:'本地实时',localAsr:'Fun-ASR-Nano',rtAsr:'fun-asr-realtime',segmentAsr:'mimo-v2.5-asr',asrLanguage:'自动检测',
+ llm:'DeepSeek Flash',imageModel:'MiMo V2.5'};
 const scenes=[['lake','landscape','桌面'],['conference','screen','会议'],['document','file','文档']];
 const files=[['试点记录.pdf','复测安排.md','操作指南.docx'],['实验任务单.pdf','实验环境.md','评分标准.docx']];
 const sourceNames=()=>[...files[data().topic??session],'个人简历.pdf','岗位说明.docx'];
@@ -509,6 +510,19 @@ function toggle(key,label,on,hint=''){
 function selectPref(key,label,items){
  return pref(label,'<select aria-label="'+label+'" data-pref="'+key+'">'+items.map(s=>'<option '+(prefs[key]===s?'selected':'')+'>'+s+'</option>').join('')+'</select>')
 }
+function recognition(){
+ const summary={
+  '本地实时':selectPref('localAsr','本地模型',['Fun-ASR-Nano','Paraformer 流式','MOSS-Transcribe 0.9B（实验）']),
+  '本地 Whisper':pref('离线模型','Whisper large-v3-turbo'),
+  '云端流式':selectPref('rtAsr','流式模型',['fun-asr-realtime','paraformer-realtime-v2','自定义 WebSocket'])+
+   pref('服务商',prefs.rtAsr.startsWith('自定义')?'自定义':'阿里云百炼'),
+  '云端分段':selectPref('segmentAsr','分段模型',['mimo-v2.5-asr','自定义兼容模型'])+
+   pref('服务商',prefs.segmentAsr.startsWith('自定义')?'自定义':'小米 MiMo')
+ };
+ return '<h3>语音识别（ASR）</h3>'+selectPref('asr','识别方式',Object.keys(summary))+summary[prefs.asr]+
+ selectPref('asrLanguage','识别语言',['自动检测','中文','英文'])+
+ (prefs.asr.startsWith('云端')?'<p class="footnote">云端使用独立密钥。离线演示不接收密钥，也不发起请求。</p>':'')
+}
 function segment(key,items,value){
  return '<div class="seg">'+items.map(([v,t])=>'<button data-key="'+key+'" data-value="'+v+'" aria-pressed="'+(value===v)+'">'+t+'</button>').join('')+'</div>'
 }
@@ -529,16 +543,16 @@ function pageBody(page){
   case 'audio':
    return '<h3>输入设备</h3>'+toggle('meeting','会议声音',running,'系统回放')+level(running,21)+
     toggle('mic','我的麦克风',mic)+level(mic,13)+selectPref('device','输入设备',['系统默认','耳机麦克风','内置麦克风'])+
-    '<h3>实时转写</h3>'+selectPref('asr','语音识别',['FunASR · 本地','Whisper · 本地','百炼 · 云端流式','MiMo · 云端分段'])+
+    recognition()+
     toggle('bilingual','双语转写',bilingual)+
     '<h3>输入诊断 · 模拟</h3>'+pref('会议音频',running?'正在接收 · 16 kHz':'已暂停')+pref('麦克风',mic?'正在接收 · 16 kHz':'已关闭');
   case 'model':
-   return '<h3>回答偏好</h3>'+toggle('continuous','持续回答',prefs.continuous,'对方提出新问题时自动更新提词')+
+   return recognition()+'<hr><h3>回答偏好</h3>'+toggle('continuous','持续回答',prefs.continuous,'对方提出新问题时自动更新提词')+
     pref('回答长度',segment('brief',[[true,'简短'],[false,'标准']],brief))+
     pref('回答语言',segment('english',[[false,'中文'],[true,'English']],english))+
-    '<h3>模型选择</h3>'+selectPref('llm','文本模型',['DeepSeek Flash','MiMo V2.5 Pro','Qwen Plus'])+
+    '<h3>文本和视觉</h3>'+selectPref('llm','文本模型',['DeepSeek Flash','DeepSeek V4 Flash','DeepSeek V4 Pro','MiMo V2.5 Pro','自定义兼容模型'])+
     toggle('vision','多模态回答',prefs.vision,'在输入框旁显示截图提问')+
-    (prefs.vision?selectPref('imageModel','视觉模型',['MiMo V2.5','Gemini Flash','Qwen VL']):'')+
+    (prefs.vision?selectPref('imageModel','视觉模型',['MiMo V2.5','Gemini Flash','自定义兼容模型']):'')+
     '<p class="footnote">使用预设回答，不需要密钥，也不会连接模型。</p>';
   case 'sources':
    return '<h3>本次会议的参考资料</h3><p class="footnote">勾选示例资料，提词下方会标出本次选择。</p>'+
@@ -605,6 +619,9 @@ $('#tabs').onclick=e=>{
 sheet.onchange=e=>{
  const {pref,doc}=e.target.dataset;
  if(pref)prefs[pref]=e.target.value;
+ if(['asr','rtAsr','segmentAsr'].includes(pref)){
+   renderSheet(activePage,false);sheet.querySelector('[data-pref="'+pref+'"]').focus({preventScroll:true})
+ }
  if(doc!==undefined){
   const id=Number(doc);data().refs=e.target.checked?[...refs(),id]:refs().filter(i=>i!==id);refreshReference()
  }
