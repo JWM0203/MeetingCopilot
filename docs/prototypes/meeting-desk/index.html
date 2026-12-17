@@ -232,6 +232,8 @@ button.pref{width:100%;text-align:left;white-space:normal;border-radius:0}button
  .swatch{height:50px}#sheet h3,#sheet h3:first-child{margin:12px 0 8px}.entry{gap:4px}
 }
 @container desk (max-width:585px){#glass span,.clock,.session .demo{display:none}#glass,#settings{width:28px;padding:0}.controls{gap:1px}}
+#privacy[aria-pressed=true]{background:var(--soft);color:var(--mint)}
+@container desk (max-width:940px){.signal{display:none}}
 @container desk (max-width:365px){#tabs button{padding:0 4px}#hud{font-size:10px}.tools{gap:2px}.seg button{padding:0 8px}}
 
 </style>
@@ -287,6 +289,7 @@ button.pref{width:100%;text-align:left;white-space:normal;border-radius:0}button
     <button id="pause" class="icon"></button><button id="mic" class="icon"></button><i class="sep"></i>
     <button id="focus" class="icon"></button>
     <button id="glass" data-tip="面板透明度" aria-haspopup="true"><i class="half"></i><span class="opacity-value">55%</span></button>
+    <button id="privacy" class="icon" aria-label="隐身模式预览" aria-haspopup="true"><i data-i="shield"></i></button>
     <button id="settings" data-tip="设置　Ctrl ，" aria-haspopup="dialog"><i data-i="gear"></i><span>设置</span></button>
     <button id="more" class="icon" data-tip="更多操作　Ctrl K" aria-haspopup="true"><i data-i="more"></i></button>
    </div>
@@ -349,6 +352,7 @@ const paths={
  keys:'M3 5h18q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V6q0-1 1-1ZM6 9h.4M10 9h.4M14 9h.4M18 9h.4M6 12h.4M10 12h.4M14 12h.4M18 12h.4M8 15h8',
  book:'M4 4v16M8 4v16M13 5l5 15M12 5l4-1 5 15-4 1Z',landscape:'M3 4h18v16H3ZM3 17l6-7 6 7m-2-2 3-4 5 6M15 8h.1',
  hide:'M5 12h14',bolt:'M14 2 4 14h7l-1 8 10-13h-7Z',edit:'m15 5 4 4M3 21l5-1L21 7l-4-4L4 16Z',
+ shield:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z',
  trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 5v6m4-6v6',
  down:'m6 9 6 6 6-6', forward:'m9 6 6 6-6 6', pause:'M8 5v14M16 5v14', play:'M6 4v16l13-8Z',
  mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
@@ -501,6 +505,15 @@ function glassMenu(){
  menu.innerHTML=opacityRow('quickRange')+backgroundOptions();menu.hidden=false;
  refreshGlass();locate(menu,btn);$('#quickRange').focus({preventScroll:true})
 }
+function privacyMenu(){
+ const btn=$('#privacy'),same=opener===btn;closeMenu(false);if(same)return;
+ opener=btn;btn.setAttribute('aria-expanded','true');menu.classList.add('preview');
+ menu.innerHTML='<h2>隐身模式 · 演示</h2>'+toggle('quiet','下次启动开启隐身',prefs.quiet,'仅预览开关与悬停效果。网页不能阻止共享或录屏。');
+ menu.hidden=false;locate(menu,btn);
+ const sw=menu.querySelector('[role=switch]');
+ sw.onclick=()=>{prefs.quiet=!prefs.quiet;sw.setAttribute('aria-checked',String(prefs.quiet));controls()};
+ sw.focus({preventScroll:true})
+}
 function pref(label,control,hint=''){
  return '<div class="pref"><span>'+label+(hint?'<small>'+hint+'</small>':'')+'</span>'+control+'</div>'
 }
@@ -560,7 +573,7 @@ function pageBody(page){
      '<label class="pref docname">'+icon('file')+'<span style="flex:1">'+file+'</span><input type="checkbox" data-doc="'+i+'" '+(refs().includes(i)?'checked':'')+'></label>').join('')+
     '<hr><p class="footnote">仅使用示例文件名，不读取本机文件。</p>';
   case 'other':
-   return '<h3>隐形模式 · 界面预览</h3>'+toggle('quiet','收起悬停说明',prefs.quiet,'仅预览提示行为。网页不能阻止录屏或共享。')+
+   return '<h3>隐身模式 · 界面预览</h3>'+toggle('quiet','下次启动开启隐身',prefs.quiet,'仅预览开关与悬停效果。网页不能阻止录屏或共享。')+
     toggle('hud','显示延迟 HUD',prefs.hud,'在提词下方显示模拟耗时')+
     '<h3>演示快捷键</h3>'+[['Ctrl ＋ ，','设置'],['Ctrl ＋ K','更多操作'],['F','专注提词'],['H','隐藏或呼出'],['空格','暂停或继续'],['M','麦克风'],['N','下一句'],['T','双语转写'],['R','换个说法'],['/','追问'],['Esc','关闭面板']].map(([k,t])=>shortcut(k,t)).join('');
   case 'shot':
@@ -659,7 +672,7 @@ function setHidden(hidden){
  if(hidden)$('#restore').focus({preventScroll:true});else{reveal();$('#more').focus({preventScroll:true})}
 }
 $('#restore').onclick=()=>setHidden(false);
-$('#settings').onclick=()=>openSheet();$('#glass').onclick=glassMenu;
+$('#settings').onclick=()=>openSheet();$('#glass').onclick=glassMenu;$('#privacy').onclick=privacyMenu;
 $('#health').onclick=()=>openSheet('audio');$('#shot').onclick=()=>openSheet('shot');$('#hud').onclick=()=>openSheet('other');
 const templates=sessions.map((s,topic)=>({...s,topic}));
 sessions.forEach((s,topic)=>s.topic=topic);
@@ -691,6 +704,7 @@ function clock(){
 }
 setInterval(()=>{if(running){elapsed++;clock()}},1000);
 function controls(){
+ pressed($('#privacy'),prefs.quiet);
  $('.session-name').textContent=data().title;
  $('#shot').hidden=!prefs.vision;$('#hud').hidden=!prefs.hud;
  $('#hud').textContent=running?'0.68 s · 模拟':'已暂停';
