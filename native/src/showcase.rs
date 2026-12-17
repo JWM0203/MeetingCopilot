@@ -257,6 +257,45 @@ impl Recording {
                 38 => app.page(Page::Model),
                 39 => app.page(Page::Audio),
                 40 => app.page(Page::Review),
+                41 => {
+                    app.close_page();
+                    if !app.double {
+                        app.bilingual();
+                    }
+                    app.scroll_end = true;
+                }
+                42 => app.page(Page::Other),
+                43 => app.recorder.begin(shortcut_ui::Slot::Toggle),
+                44 | 45 => {
+                    let modifiers = if cfg!(target_os = "macos") {
+                        egui::Modifiers::MAC_CMD
+                    } else {
+                        egui::Modifiers::CTRL | egui::Modifiers::ALT
+                    };
+                    let mut input = egui::RawInput {
+                        focused: true,
+                        modifiers,
+                        ..Default::default()
+                    };
+                    if self.idx == 45 {
+                        input.events.push(egui::Event::Key {
+                            key: Key::J,
+                            physical_key: Some(Key::J),
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        });
+                    }
+                    app.recorder.input(&mut input, &mut app.draft);
+                }
+                46 => app.draft.ui_en = true,
+                47 => {
+                    app.close_page();
+                    app.cfg.ui_en = true;
+                    app.cfg.english = true;
+                    app.ask("segment", LINES[5].0.into());
+                    app.scroll_end = true;
+                }
                 _ => ctx.send_viewport_cmd(Cmd::Close),
             }
         }

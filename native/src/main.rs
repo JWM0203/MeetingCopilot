@@ -18,6 +18,7 @@ mod provider_import;
 mod render;
 mod settings;
 mod setup;
+mod shortcut_ui;
 mod showcase;
 mod updates;
 use desk::{Desk, Menu, Page};

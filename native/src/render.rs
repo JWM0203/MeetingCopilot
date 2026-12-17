@@ -3,6 +3,14 @@ use crate::desk::Hint;
 use egui::Align;
 use std::time::Duration;
 impl eframe::App for Desk {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if self.hidden {
+            self.recorder = Default::default();
+        }
+        if self.record.is_none() {
+            self.recorder.input(input, &mut self.draft);
+        }
+    }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.; 4]
     }
@@ -381,6 +389,12 @@ impl Desk {
                     action.as_str(),
                     "unprotect-show" | "show" | "hide" | "toggle" | "quit"
                 )
+            {
+                continue;
+            }
+            if self
+                .recorder
+                .registered(&action, &self.cfg, &mut self.draft)
             {
                 continue;
             }

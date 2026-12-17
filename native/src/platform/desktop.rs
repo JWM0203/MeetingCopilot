@@ -2,10 +2,7 @@
 //! own message queue and can only post actions back to the main window.
 #[path = "desktop/popup.rs"]
 mod popup;
-use global_hotkey::{
-    hotkey::{HotKey, Modifiers},
-    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
-};
+use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::{
     cell::RefCell,
     sync::{
@@ -226,32 +223,7 @@ fn tray_icon() -> Result<TrayIcon, Box<dyn std::error::Error>> {
     Ok(tray)
 }
 
-fn parse_shortcut(value: &str) -> Option<HotKey> {
-    let normalized = value
-        .split('+')
-        .map(str::trim)
-        .map(|token| {
-            if token.eq_ignore_ascii_case("Win") {
-                "Super"
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("+");
-    let key: HotKey = normalized.parse().ok()?;
-    // Do not intercept normal typing or Shift+letter outside our window.
-    let function_key = key
-        .key
-        .to_string()
-        .strip_prefix('F')
-        .is_some_and(|n| n.parse::<u8>().is_ok());
-    (function_key
-        || key
-            .mods
-            .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER))
-    .then_some(key)
-}
+use crate::shortcuts::parse as parse_shortcut;
 
 impl Desktop {
     pub fn new(hwnd: isize, toggle: &str, shot: &str) -> Self {
@@ -301,6 +273,11 @@ impl Desktop {
         }
     }
 
+    pub fn rebind(&mut self, toggle: &str, shot: &str) -> Result<(), String> {
+        crate::shortcuts::rebind(self.manager.as_ref(), &mut self.bindings, toggle, shot)?;
+        self.warning.clear();
+        Ok(())
+    }
     pub fn can_hide(&self) -> bool {
         self.bindings.iter().any(|(_, action)| *action == "toggle") || self.tray_available()
     }

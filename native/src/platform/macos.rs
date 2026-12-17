@@ -1,9 +1,6 @@
 //! AppKit surfaces are owned by the eframe main thread. Capture behavior depends on the recording client.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use global_hotkey::{
-    hotkey::{HotKey, Modifiers},
-    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
-};
+use global_hotkey::{hotkey::HotKey, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 pub const WINDOW_RADIUS: u8 = 12;
@@ -136,17 +133,8 @@ impl Desktop {
             if text.trim().is_empty() {
                 continue;
             }
-            if let Ok(key) = text.trim().parse::<HotKey>() {
-                let function = key
-                    .key
-                    .to_string()
-                    .strip_prefix('F')
-                    .is_some_and(|n| n.parse::<u8>().is_ok());
-                if (function
-                    || key
-                        .mods
-                        .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER))
-                    && !bindings.iter().any(|&(k, _)| k == key)
+            if let Some(key) = crate::shortcuts::parse(text) {
+                if !bindings.iter().any(|&(k, _)| k == key)
                     && manager.as_ref().is_some_and(|m| m.register(key).is_ok())
                 {
                     bindings.push((key, action));
@@ -162,6 +150,11 @@ impl Desktop {
             tray: unsafe { mc_menu(0) != 0 },
             flags: 0,
         }
+    }
+    pub fn rebind(&mut self, toggle: &str, shot: &str) -> Result<(), String> {
+        crate::shortcuts::rebind(self.manager.as_ref(), &mut self.bindings, toggle, shot)?;
+        self.warning.clear();
+        Ok(())
     }
     pub fn tray_available(&self) -> bool {
         self.tray
