@@ -71,15 +71,19 @@ precondition(material?.superview === content.superview && material != nil)
 glass(raw,false)
 print("window, material, corners, hide and restore OK")
 
-for flags in 0...3 {
+for flags in 0...7 {
     precondition(menu(Int32(flags)) == 1)
     let items = tray!.status.menu!.items.filter{!$0.isSeparatorItem}
     let isHidden = flags & 2 != 0
     let en = flags & 1 != 0
+    let guarded = flags & 4 != 0
     let titles = en
-        ? [isHidden ? "Show window" : "Hide window","Settings","Audio settings","Quit"]
-        : [isHidden ? "显示主窗口" : "隐藏主窗口","设置","音频设置","退出"]
+        ? [guarded ? "Disable protection and show" : "Enable protection", isHidden ? "Show window" : "Hide window","Settings","Audio settings","Quit"]
+        : [guarded ? "关闭隐身并显示窗口" : "开启隐身", isHidden ? "显示主窗口" : "隐藏主窗口","设置","音频设置","退出"]
     precondition(items.map{$0.title} == titles)
+    precondition(items.map{$0.tag} == [guarded ? 7 : 6, isHidden ? 1 : 2, 3, 4, 5])
+    tray!.reopen(NSAppleEventDescriptor.null(), reply:NSAppleEventDescriptor.null())
+    precondition(menu(-2) == 1 && menu(-2) == 0)
     for item in items {
         precondition(application.sendAction(item.action!, to:item.target, from:item))
         precondition(menu(-2) == item.tag)
@@ -88,7 +92,7 @@ for flags in 0...3 {
 }
 precondition(menu(-1) == 0)
 precondition(tray == nil)
-print("menu localization and all four actions OK")
+print("menu localization, explicit protection actions and safe Dock reopen OK")
 for symbol in ["chevron.down","plus","xmark","ellipsis","gearshape","mic",
                "camera.viewfinder","arrow.clockwise","arrow.up","play.fill",
                "pause.fill","clock.arrow.circlepath","character.bubble",

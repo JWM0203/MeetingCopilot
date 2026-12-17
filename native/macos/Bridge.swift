@@ -69,6 +69,18 @@ private final class Tray: NSObject {
     override init() {
         super.init()
         status.button?.image = NSImage(systemSymbolName:"waveform", accessibilityDescription:"MeetingCopilot")
+        NSAppleEventManager.shared().setEventHandler(self, andSelector:#selector(reopen(_:reply:)),
+            forEventClass:AEEventClass(kCoreEventClass), andEventID:AEEventID(kAEReopenApplication))
+    }
+    // Reopening from the Dock restores a hidden window but never drops its
+    // capture protection. The status menu is visible on a remote desktop.
+    @objc func reopen(_ event:NSAppleEventDescriptor, reply:NSAppleEventDescriptor) {
+        pending.append(1)
+        guard previous >= 0, previous & 4 != 0 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.previous & 4 != 0, let button=self.status.button else {return}
+            button.performClick(nil)
+        }
     }
     func update(_ flags:Int) {
         guard flags != previous else {return}
@@ -81,6 +93,8 @@ private final class Tray: NSObject {
             item.target=self
             menu.addItem(item)
         }
+        if flags & 4 != 0 {add(en ? "Disable protection and show" : "关闭隐身并显示窗口",7)}
+        else {add(en ? "Enable protection" : "开启隐身",6)}
         if hidden { add(en ? "Show window" : "显示主窗口",1) }
         else { add(en ? "Hide window" : "隐藏主窗口",2) }
         menu.addItem(.separator())
@@ -91,12 +105,16 @@ private final class Tray: NSObject {
         status.menu=menu
     }
     @objc func choose(_ item:NSMenuItem) {pending.append(Int32(item.tag))}
-    deinit { NSStatusBar.system.removeStatusItem(status) }
+    func remove() {
+        NSAppleEventManager.shared().removeEventHandler(forEventClass:AEEventClass(kCoreEventClass),
+            andEventID:AEEventID(kAEReopenApplication))
+        NSStatusBar.system.removeStatusItem(status)
+    }
 }
 private var tray: Tray?
 @_cdecl("mc_menu")
 public func menu(_ flags:Int32) -> Int32 {
-    if flags == -1 {tray=nil;return 0}
+    if flags == -1 {tray?.remove();tray=nil;return 0}
     if tray == nil {tray=Tray()}
     if flags >= 0 {tray?.update(Int(flags));return tray?.status.button != nil ? 1 : 0}
     guard let tray, !tray.pending.isEmpty else {return 0}

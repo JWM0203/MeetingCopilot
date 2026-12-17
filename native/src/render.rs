@@ -34,6 +34,7 @@ impl eframe::App for Desk {
         };
         #[cfg(target_os = "macos")]
         if !self.demo && self.requested_protection && self.protected != Some(true) {
+            self.tray_actions(ctx, light);
             // Never draw the meeting into the ordinary surface on a failed frame.
             // Render only a recovery action. Require an explicit click to go back.
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -362,7 +363,7 @@ impl Desk {
             ctx.send_viewport_cmd(Cmd::Focus)
         }
     }
-    fn keys(&mut self, ctx: &egui::Context, light: bool) {
+    fn tray_actions(&mut self, ctx: &egui::Context, light: bool) {
         let protected = self.requested_protection || self.protected != Some(false);
         let actions = self
             .desktop
@@ -373,10 +374,29 @@ impl Desk {
             })
             .unwrap_or_default();
         for action in actions {
+            #[cfg(target_os = "macos")]
+            if self.requested_protection
+                && self.protected != Some(true)
+                && !matches!(
+                    action.as_str(),
+                    "unprotect-show" | "show" | "hide" | "toggle" | "quit"
+                )
+            {
+                continue;
+            }
             match action.as_str() {
                 "toggle" => self.hide(ctx, !self.hidden),
                 "show" => self.hide(ctx, false),
                 "hide" => self.hide(ctx, true),
+                #[cfg(target_os = "macos")]
+                "protect" => self.set_protection(true),
+                #[cfg(target_os = "macos")]
+                "unprotect-show" => {
+                    self.set_protection(false);
+                    if self.protected == Some(false) {
+                        self.hide(ctx, false);
+                    }
+                }
                 "audio" => {
                     self.hide(ctx, false);
                     self.page(Page::Audio);
@@ -395,6 +415,9 @@ impl Desk {
                 _ => (),
             }
         }
+    }
+    fn keys(&mut self, ctx: &egui::Context, light: bool) {
+        self.tray_actions(ctx, light);
         if !ctx.input(|i| i.focused) || self.hidden {
             return;
         }

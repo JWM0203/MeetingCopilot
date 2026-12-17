@@ -169,8 +169,8 @@ impl Desktop {
     pub fn can_hide(&self) -> bool {
         self.tray || self.bindings.iter().any(|(_, a)| *a == "toggle")
     }
-    pub fn set_tray_state(&mut self, en: bool, _: bool, _: bool, hidden: bool) {
-        let next = i32::from(en) | (i32::from(hidden) << 1);
+    pub fn set_tray_state(&mut self, en: bool, _: bool, protected: bool, hidden: bool) {
+        let next = i32::from(en) | (i32::from(hidden) << 1) | (i32::from(protected) << 2);
         if next != self.flags {
             self.flags = next;
             self.tray = unsafe { mc_menu(next) != 0 }
@@ -192,6 +192,8 @@ impl Desktop {
                 3 => "settings",
                 4 => "audio",
                 5 => "quit",
+                6 => "protect",
+                7 => "unprotect-show",
                 _ => break,
             };
             out.push(action.into());
