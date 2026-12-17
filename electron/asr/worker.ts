@@ -156,7 +156,7 @@ function ensureStream(ch: Channel): void {
   const session = engine.openSession(
     {
       onPartial: (text) => {
-        if (!shuttingDown && !isJunkTranscript(text)) post({ type: 'partial', speaker: ch, text });
+        if (!shuttingDown && streams[ch] === session && !isJunkTranscript(text)) post({ type: 'partial', speaker: ch, text });
       },
       onSentence: (s) => {
         if (shuttingDown || isJunkTranscript(s.text)) return;
@@ -176,6 +176,7 @@ function ensureStream(ch: Channel): void {
         });
       },
       onError: (message) => {
+        if (streams[ch] !== session) return;
         streams[ch] = null;
         if (!shuttingDown) post({ type: 'error', message: `streaming ASR (${ch}): ${message}`, fatal: false });
       },
@@ -207,7 +208,7 @@ function handleStreamingPcm(pcm: Float32Array, ch: Channel, captureTs: number): 
     } else if (ev.type === 'segment') {
       // local VAD closed the utterance; keep the WS open for the service's own
       // finalization + possible follow-up sentence (idle timer reaps it)
-      post({ type: 'status', state: 'listening', queuedSegments: 0 });
+      postListeningState();
     }
     // 'partial' VAD events are meaningless here (service streams its own)
   }
@@ -261,12 +262,16 @@ async function doPartial(pcm: Float32Array, channel: Channel): Promise<void> {
   }
 }
 
+function postListeningState(): void {
+  const speaking = vads.them.state === 'speech' || vads.me.state === 'speech';
+  post({ type: 'status', state: speaking ? 'speech' : 'listening', queuedSegments: 0 });
+}
+
 async function pump(): Promise<void> {
   if (transcribing || partialBusy || !engine || shuttingDown) return;
   const seg = queue.shift();
   if (!seg) {
-    const speaking = vads.them.state === 'speech' || vads.me.state === 'speech';
-    post({ type: 'status', state: speaking ? 'speech' : 'listening', queuedSegments: 0 });
+    postListeningState();
     return;
   }
   transcribing = true;
@@ -353,15 +358,17 @@ listen((msg: WorkerInMessage) => {
       break;
     case 'flush': {
       const channels: Channel[] = msg.channel ? [msg.channel] : ['them', 'me'];
-      if (engine && isStreamingEngine(engine)) {
-        for (const ch of channels) {
-          vads[ch].flush();
+      for (const ch of channels) {
+        const events = vads[ch].flush();
+        if (engine && isStreamingEngine(engine)) {
+          ring[ch] = [];
+          lastSpeechAt[ch] = 0;
           closeStream(ch);
+        } else {
+          handleVadEvents(events, ch);
         }
-        if (!msg.channel) post({ type: 'status', state: 'listening', queuedSegments: 0 });
-      } else {
-        for (const ch of channels) handleVadEvents(vads[ch].flush(), ch);
       }
+      if (!transcribing && !queue.length) postListeningState();
       break;
     }
     case 'shutdown':

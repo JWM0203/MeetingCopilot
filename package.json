@@ -28,6 +28,7 @@
     "smoke:asr:realtime": "node tools/rt-asr-smoke.mjs",
     "smoke:e2e:llm": "node tools/e2e-llm.mjs",
     "smoke:e2e:local": "node tools/e2e-local-lifecycle.mjs",
+    "smoke:audio": "node tools/audio-lifecycle-smoke.mjs",
     "smoke:ui": "node tools/electron-ui-smoke.mjs",
     "smoke:packaged": "node tools/packaged-smoke.mjs"
   },
@@ -38,6 +39,7 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

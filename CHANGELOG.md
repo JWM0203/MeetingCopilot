@@ -2,6 +2,13 @@
 
 ## 0.2.0-beta.3 — Unreleased / 未发布
 
+- Each input now finishes its own ASR stream on stop, disconnect or device switch. The other input keeps transcribing. Diagnostics show per-input frame and result counts without audio or transcript content.
+- 停止、断开或切换音频设备时，只结束对应通道的转写。另一路继续工作。诊断报告分别统计两路音频帧和识别结果，保留计数，不保存音频或转写内容。
+- Configured cloud recognition starts on capture and releases its worker after 30 idle seconds once outstanding work has completed. Local engines retain warm startup.
+- 云端识别配置完成后，开始采集时才启动转写进程。两路停止后空闲 30 秒且没有待处理的转写任务时，自动释放进程。本地引擎继续预热。
+- Windows packages include ONNX Runtime binaries for the target architecture only. Packaging verifies the application archive and native files before building installers.
+- Windows 安装包只携带与目标架构匹配的 ONNX 运行库。生成安装程序前会检查应用归档和本地推理文件。
+
 - When an active audio track ends unexpectedly, MeetingCopilot clears that source’s active state and displays a prompt to restart it manually. It does not automatically reopen the microphone. Temporary mute is not treated as a disconnect.
 - 采集音轨意外结束时，应用会更新对应音源的采集状态并提示手动重开，不会自动开启麦克风。临时静音不会被误报为断开。
 

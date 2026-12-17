@@ -1,11 +1,11 @@
-import type { AsrEvent } from './protocol';
+import type { AsrEvent, AsrStatusEvent } from './protocol';
 
 export type ErrorSource = 'engine' | 'capture' | 'mic';
 export interface AsrUiState {
   phase: 'loading' | 'ready' | 'error';
   ep?: string;
   gpuSuspect?: boolean;
-  workerState: 'loading' | 'listening' | 'speech' | 'transcribing' | 'stopped';
+  workerState: AsrStatusEvent['state'];
   lastError?: string;
   errorSource?: ErrorSource;
   errors?: Partial<Record<ErrorSource, string>>;
@@ -32,6 +32,9 @@ export function updateAsrUiState(state: AsrUiState, event: AsrEvent): AsrUiState
     case 'ready':
       return { ...clearError(state, 'engine'), phase: 'ready', ep: event.ep, gpuSuspect: event.gpuSuspect, workerState: 'listening' };
     case 'status':
+      if (event.state === 'standby') {
+        return { ...clearError(state, 'engine'), phase: 'ready', workerState: 'standby', ep: undefined, gpuSuspect: false };
+      }
       return { ...state, workerState: event.state };
     case 'error':
       return { ...setError(state, 'engine', event.message), phase: event.fatal ? 'error' : state.phase };

@@ -38,6 +38,16 @@ describe('rms', () => {
 });
 
 describe('VadSegmenter', () => {
+  it('does not prepend audio from an idle device after a channel is flushed', () => {
+    const seg = new VadSegmenter();
+    feed(seg, ['.', '.', '.']);
+    expect(seg.flush()).toEqual([]);
+    feed(seg, ['s', 's', 's'], 2_000_000);
+    const ended = seg.flush()[0];
+    expect(ended.type).toBe('segment');
+    if (ended.type === 'segment') expect(ended.pcm.length).toBe(3 * FRAME_LEN);
+  });
+
   it('emits speech-start on first energetic frame', () => {
     const seg = new VadSegmenter();
     const events = feed(seg, ['.', '.', 's']);

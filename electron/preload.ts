@@ -15,6 +15,7 @@ import {
   type RagStatus,
   type SessionsFile,
   type SettingsPatch,
+  type Speaker,
   type TrayCommandPayload,
 } from '../shared/protocol';
 
@@ -41,8 +42,8 @@ export interface McApi {
   saveSessions(data: SessionsFile): void;
   setStealth(on: boolean): Promise<PublicSettings>;
   sendPcm(buf: ArrayBuffer, captureTs: number, channel: 'them' | 'me'): void;
-  captureStarted(): void;
-  captureStopped(meetingOnly?: boolean): void;
+  captureStarted(channel: Speaker): void;
+  captureStopped(channel: Speaker): void;
   translate(text: string): Promise<string>;
   onAsrEvent(cb: (ev: AsrEvent) => void): () => void;
   /** pull the last ready/status events (call AFTER onAsrEvent subscription) */
@@ -116,8 +117,8 @@ const api: McApi = {
   saveSessions: (data) => ipcRenderer.send(IPC.sessionsSave, data),
   setStealth: (on) => ipcRenderer.invoke(IPC.stealthSet, on),
   sendPcm: (buf, captureTs, channel) => ipcRenderer.send(IPC.capturePcm, buf, captureTs, channel),
-  captureStarted: () => ipcRenderer.send(IPC.captureStarted),
-  captureStopped: (meetingOnly) => ipcRenderer.send(IPC.captureStopped, meetingOnly),
+  captureStarted: (channel) => ipcRenderer.send(IPC.captureStarted, channel),
+  captureStopped: (channel) => ipcRenderer.send(IPC.captureStopped, channel),
   translate: (text) => ipcRenderer.invoke(IPC.translateText, text),
   onAsrEvent: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, ev: AsrEvent) => cb(ev);

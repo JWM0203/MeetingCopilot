@@ -33,6 +33,15 @@ English version: [TROUBLESHOOTING.en.md](TROUBLESHOOTING.en.md)
 
 ## 二、没有声音 / 左栏不出字
 
+在 beta.3 中，先打开需要的音源，说几句话并停顿，然后打开「诊断信息」并点「重新生成」。看 `Meeting input`（会议）或 `Microphone input`（麦克风）对应的一行。每次开启该音源时，计数从零开始。
+
+- `frames` 仍为零时，检查采集是否开启、系统权限和设备连接。
+- `frames` 增长，`signalFrames` 仍为零时，检查静音、音量与输入设备。
+- `signalFrames` 增长，`forwarded` 仍为零时，检查识别引擎是否启动成功。
+- `forwarded` 增长，`partials` 和 `finals` 都为零时，先确认输入是清晰的语音，再检查识别服务。部分引擎只在一句话结束后返回整句。
+
+云端识别在没有采集时显示 `state=standby` 属于正常现象。麦克风断开后需要手动重新开启。
+
 按顺序排查：
 
 1. **对方那侧真的在出声吗**：电脑正在播放会议或视频，音量不是静音，你自己能听见。

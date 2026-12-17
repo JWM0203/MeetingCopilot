@@ -56,6 +56,9 @@ jobs:
       - name: Build Windows installer and portable (unsigned)
         if: runner.os == 'Windows'
         run: npx --no-install electron-builder --win nsis portable --x64 --publish never "--config.nsis.runAfterFinish=false"
+      - name: Verify independent audio inputs and idle recovery with a local mock server
+        if: runner.os == 'Windows'
+        run: npm run smoke:audio -- --exe release/win-unpacked/MeetingCopilot.exe
       - name: Exercise unpacked, real portable, NSIS install/launch/uninstall
         if: runner.os == 'Windows'
         shell: pwsh

@@ -122,7 +122,14 @@ try {
   });
   await test('production glass theme/opacity settings and compact-window layout preserve solid text', async () => {
     results.glass=[];
-    const resize = (width,height) => app.evaluate(({BrowserWindow},{width,height}) => {const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('/index.html'));w.setSize(width,height);return w.getSize();},{width,height});
+    const resize = (width, height) => app.evaluate(({ BrowserWindow }, bounds) => {
+      const w = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().includes('/index.html'));
+      // Align the origin to physical pixels at fractional Windows display scales.
+      // A rounded window edge can otherwise turn 940 DIPs into 942 on a 125% display.
+      if (process.platform === 'win32') w.setBounds({ x: 0, y: 0, ...bounds });
+      else w.setSize(bounds.width, bounds.height);
+      return w.getSize();
+    }, { width, height });
     for (const [theme,width,height,alpha] of [['dark',940,560,.55],['dark',640,380,.6],['light',940,560,.55],['light',640,380,.6]]) {
       await resize(1400,900);await button('Settings').click();
       await page.locator('.settings-row').filter({has:page.locator('label').filter({hasText:/^Theme$/})}).locator('select').selectOption(theme);
@@ -271,7 +278,10 @@ try {
     await page.locator('select.session-select').selectOption(seed.id);
     await page.locator('.bubble-text').filter({ hasText: 'Second fixture transcript' }).waitFor();
     const selectByMouse = async (startIndex, startOffset, endIndex, endOffset) => {
-      const points = await page.evaluate(({startIndex,startOffset,endIndex,endOffset}) => {
+      await page.bringToFront();
+      const points = await page.evaluate(async ({startIndex,startOffset,endIndex,endOffset}) => {
+        // Wait for the session switch and any scroll-to-bottom effect before measuring.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const els = document.querySelectorAll('.transcript .bubble-text');
         const point = (index, offset) => { const r = document.createRange(); r.setStart(els[index].firstChild, offset); r.collapse(true); const b = r.getBoundingClientRect(); return {x:b.x,y:b.y+b.height/2}; };
         return {a:point(startIndex,startOffset),b:point(endIndex,endOffset)};

@@ -33,6 +33,15 @@ Errors marked retryable are usually transient — clicking again a moment later 
 
 ## 2. No sound / nothing appears in the transcript
 
+In beta.3, turn on the desired source, speak, pause, then select **Regenerate** in Diagnostics. Read the **Meeting input** or **Microphone input** line. Each source resets its counts when it starts.
+
+- If `frames` stays at zero, check capture, permissions and the device connection.
+- If `frames` increases but `signalFrames` stays at zero, check mute, volume and the input selection.
+- If `signalFrames` increases but `forwarded` stays at zero, check whether the recognition engine started.
+- If `forwarded` increases but both `partials` and `finals` stay at zero, check for clear speech and test the recognition service. Some engines only return complete sentences after a pause.
+
+Cloud ASR normally reports `state=standby` when idle. After a microphone disconnect, turn it on again manually.
+
 In order:
 
 1. **Is the other side actually making noise?** A meeting or video is playing, the volume is up, and you can hear it yourself.

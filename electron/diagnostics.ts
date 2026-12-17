@@ -18,6 +18,7 @@ import {
   type ProviderCapability,
 } from '../shared/providerCatalog';
 import { redactSecrets } from '../shared/redact';
+import type { ChannelActivity } from './asrHost';
 
 // ---------- sanitized error ring buffer ----------
 
@@ -125,7 +126,12 @@ export interface DiagnosticsFacts {
   weakCrypto: boolean;
   /** size only; the knowledge text itself must never appear */
   knowledgeChars: number;
-  capture: { active: boolean; lastStartedAt?: string; lastStoppedAt?: string };
+  capture: {
+    active: boolean;
+    lastStartedAt?: string;
+    lastStoppedAt?: string;
+    channels?: Record<'them' | 'me', ChannelActivity>;
+  };
   asr: { ready: boolean; ep?: string; gpuSuspect?: boolean; state?: string };
   localPython: ProbeStatus;
   errors: DiagnosticErrorEntry[];
@@ -160,6 +166,11 @@ function describeVerification(v: ProviderVerification | undefined): string {
   if (!v?.lastTestCode && !v?.lastTestAt) return 'never tested';
   const latency = v.latencyMs === undefined ? '' : ` (${v.latencyMs} ms)`;
   return `${v.lastTestCode ?? (v.lastTestOk ? 'OK' : 'UNKNOWN_ERROR')} at ${v.lastTestAt ?? 'unknown time'}${latency}`;
+}
+
+// Only counters from the current or most recent capture. No PCM or text.
+function describeChannel(c: ChannelActivity): string {
+  return `active=${yesNo(c.active)} frames=${c.frames} signalFrames=${c.signalFrames} forwarded=${c.forwarded} partials=${c.partials} finals=${c.finals}`;
 }
 
 function pad(label: string): string {
@@ -227,6 +238,10 @@ export function buildDiagnosticsReport(f: DiagnosticsFacts): string {
     ...verifications.map(([slot, v]) => `  ${slot.padEnd(19, ' ')}: ${describeVerification(v)}`),
     '',
     `${pad('Audio capture')}: ${f.capture.active ? 'active' : 'idle'} lastStarted=${f.capture.lastStartedAt ?? 'never'} lastStopped=${f.capture.lastStoppedAt ?? 'never'}`,
+    ...(f.capture.channels ? [
+      `${pad('Meeting input')}: ${describeChannel(f.capture.channels.them)}`,
+      `${pad('Microphone input')}: ${describeChannel(f.capture.channels.me)}`,
+    ] : []),
     `${pad('System audio device')}: ${s.audio.themDeviceId ? 'selected' : 'system default'}`,
     `${pad('Microphone')}: enabled=${yesNo(s.audio.micEnabled)} device=${s.audio.micDeviceId ? 'selected' : 'system default'}`,
     `${pad('Local python')}: ${f.localPython}`,

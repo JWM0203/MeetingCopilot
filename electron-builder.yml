@@ -27,6 +27,7 @@ files:
   - '!tsconfig*.json'
   - '!**/{.npmrc,.editorconfig,start.bat,start-funasr-local.bat}'
 
+afterPack: tools/verify-windows-package.cjs
 asar: true
 # @huggingface/transformers is loaded through a dynamic ESM import of
 # transformers.node.mjs (electron/asr/engine.ts); an app.asar file:// URL is not
@@ -77,6 +78,13 @@ extraResources:
       - '*.png'
 
 win:
+  # Keep the Windows ONNX binaries for the selected target architecture.
+  # Include a positive pattern here. An exclusion-only list makes the
+  # platform matcher add **/* independently of the global allowlist.
+  files:
+    - package.json
+    - '!node_modules/onnxruntime-node/bin/napi-v3/{darwin,linux}/**/*'
+    - '!node_modules/onnxruntime-node/bin/napi-v3/win32/!(${arch})/**/*'
   icon: build/icon.ico
   artifactName: ${productName}-${version}-win-${arch}.${ext}
   target:

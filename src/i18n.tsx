@@ -147,12 +147,13 @@ const zh = {
   },
   status: {
     state: {
+      standby: '待命',
       loading: '模型加载中…',
       listening: '聆听中',
-      speech: '对方说话中…',
+      speech: '检测到语音…',
       transcribing: '转写中…',
       stopped: '已停止',
-    } as Record<'loading' | 'listening' | 'speech' | 'transcribing' | 'stopped', string>,
+    } as Record<'standby' | 'loading' | 'listening' | 'speech' | 'transcribing' | 'stopped', string>,
     engineError: '引擎故障',
     activeBackend: '当前 ASR',
     backends: { local: '本地 Whisper', 'local-realtime': '本地侧车 ASR', cloud: '云端按段', 'cloud-realtime': '云端流式' },
@@ -194,7 +195,7 @@ const zh = {
     diagnostics: '诊断信息',
     localBackend: '本地后端，无需 API Key。',
     audioIdle: '点标题栏的「▶ 开始」采集电脑声音。',
-    audioOk: '正在采集电脑声音。',
+    audioOk: '音频采集已开启，打开诊断信息可分别查看会议和麦克风输入。',
     visionOff: '未配置视觉模型；截图问答按钮不会显示。',
     hintAsrOnly: '尚未配置 AI 回答：转写照常工作，回答按钮暂时不可用。',
     hintLlmOnly: '尚未配置语音识别：仍然可以手动提问和截图问答。',
@@ -320,6 +321,7 @@ const zh = {
   diagnostics: {
     title: '诊断信息',
     intro: '报告在本地生成，不包含 API Key、简历、转写等敏感内容。',
+    audioHint: '说话后点「重新生成」。frames 为收到的音频帧数，signalFrames 为有明显声音的帧数，forwarded 为转给识别进程的帧数，finals 为返回的整句数。',
     loading: '正在生成…',
     copy: '复制诊断信息',
     copied: '已复制到剪贴板。',
@@ -607,9 +609,10 @@ const en: Dict = {
   },
   status: {
     state: {
+      standby: 'Standby',
       loading: 'Loading model…',
       listening: 'Listening',
-      speech: 'They’re speaking…',
+      speech: 'Speech detected…',
       transcribing: 'Transcribing…',
       stopped: 'Stopped',
     },
@@ -651,7 +654,7 @@ const en: Dict = {
     diagnostics: 'Diagnostics',
     localBackend: 'Local backend — no API key needed.',
     audioIdle: 'Click "▶ Start" in the title bar to capture computer audio.',
-    audioOk: 'Capturing computer audio.',
+    audioOk: 'Capture is on. Open Diagnostics for separate meeting and microphone input counters.',
     visionOff: 'No vision model configured; the screenshot button stays hidden.',
     hintAsrOnly:
       'AI answers are not configured: transcription keeps working and the answer buttons stay disabled.',
@@ -781,6 +784,7 @@ const en: Dict = {
     title: 'Diagnostics',
     intro:
       'The report is generated locally and contains no API keys, resume text or transcripts.',
+    audioHint: 'Speak, then select Regenerate. Compare frames received, signalFrames above the volume threshold, frames forwarded to ASR, and finals returned.',
     loading: 'Generating…',
     copy: 'Copy diagnostics',
     copied: 'Copied to the clipboard.',

@@ -8,7 +8,10 @@ export class PcmCapture {
 
   private detachEnded: (() => void) | null = null;
 
-  constructor(private readonly onEnded?: () => void) {}
+  constructor(
+    private readonly onEnded?: () => void,
+    private readonly onActiveChange?: (active: boolean) => void,
+  ) {}
 
   get running(): boolean { return this.ctx !== null; }
 
@@ -40,7 +43,7 @@ export class PcmCapture {
         const source = ctx.createMediaStreamSource(stream);
         node = new AudioWorkletNode(ctx, 'pcm-worklet');
         node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-          if (generation === this.generation) onPcm(e.data, Date.now());
+          if (generation === this.generation && node === this.node) onPcm(e.data, Date.now());
         };
         const mute = ctx.createGain();
         mute.gain.value = 0;
@@ -69,6 +72,7 @@ export class PcmCapture {
         await ctx?.close().catch(() => undefined);
         throw error;
       }
+      this.onActiveChange?.(true);
     };
     const pending = run().finally(() => {
       if (this.pending === pending) this.pending = null;
@@ -90,6 +94,8 @@ export class PcmCapture {
     this.node = null;
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     this.stream = null;
+    // Notify before awaiting close: an immediate restart belongs to a new capture.
+    if (ctx) this.onActiveChange?.(false);
     await ctx?.close().catch(() => undefined);
   }
 }

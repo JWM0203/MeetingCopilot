@@ -174,6 +174,10 @@ export class VadSegmenter {
 
   /** Force-close any open segment (capture stopped). */
   flush(): VadEvent[] {
+    // Idle channels can still hold audio from the previous device.
+    this.preRoll = [];
+    this.preRollMsHeld = 0;
+    this.noiseFloor = this.opts.absSilenceRms;
     if (!this.inSpeech) return [];
     const ev = this.close('flush');
     return ev ? [ev] : [];

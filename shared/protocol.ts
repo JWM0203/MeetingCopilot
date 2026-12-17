@@ -412,7 +412,7 @@ export interface AsrReadyEvent {
 
 export interface AsrStatusEvent {
   kind: 'status';
-  state: 'loading' | 'listening' | 'speech' | 'transcribing' | 'stopped';
+  state: 'standby' | 'loading' | 'listening' | 'speech' | 'transcribing' | 'stopped';
   queuedSegments: number;
 }
 
@@ -526,7 +526,7 @@ export const IPC = {
   capturePcm: 'capture:pcm',
   /** invoke: (text) => string — cheap one-shot translation to Chinese (inline, off-session) */
   translateText: 'llm:translate',
-  /** renderer -> main: capture lifecycle */
+  /** renderer -> main: capture lifecycle, with the affected Speaker */
   captureStarted: 'capture:started',
   captureStopped: 'capture:stopped',
   /** main -> renderer: AsrEvent */

@@ -24,6 +24,7 @@ export function StatusBar({
   onOpenHealth: () => void;
 }) {
   const t = useT();
+  const cloud = asr.workerState === 'standby' || asr.ep === 'cloud' || asr.ep === 'cloud-rt';
   return (
     <footer className="statusbar">
       <div className="status-left">
@@ -36,7 +37,7 @@ export function StatusBar({
               {capturing ? t.status.state[asr.workerState] : t.status.idle}
             </span>
             <span className={asr.gpuSuspect ? 'tag tag-err' : 'tag tag-ok'}>
-              {asr.gpuSuspect ? t.status.gpuBad : backend === 'local-realtime' ? 'ASR' : asr.ep === 'cloud' || asr.ep === 'cloud-rt' ? 'API' : asr.ep?.toUpperCase() || 'ASR'}
+              {asr.gpuSuspect ? t.status.gpuBad : backend === 'local-realtime' ? 'ASR' : cloud ? 'API' : asr.ep?.toUpperCase() || 'ASR'}
             </span>
           </>
         )}

@@ -41,10 +41,30 @@ for (const kind of ['mic', 'loopback'] as const) {
   describe(`${kind} transactional audio capture`, () => {
     const make = () => {
       const onEnded = vi.fn();
-      const cap = kind === 'mic' ? new MicCapture(onEnded) : new LoopbackCapture(onEnded);
+      const onActive = vi.fn();
+      const cap = kind === 'mic' ? new MicCapture(onEnded, onActive) : new LoopbackCapture(onEnded, onActive);
       const start = () => cap instanceof MicCapture ? cap.start(undefined, vi.fn()) : cap.start(vi.fn());
-      return { cap, start, onEnded };
+      return { cap, start, onEnded, onActive };
     };
+    it('notifies once per committed transition, before asynchronous audio cleanup', async () => {
+      const { cap, start, onActive } = make();
+      addModule.mockRejectedValueOnce(new Error('broken worklet'));
+      await expect(start()).rejects.toThrow('broken worklet');
+      expect(onActive).not.toHaveBeenCalled();
+      tracks = [new FakeTrack()];
+      await Promise.all([start(), start()]);
+      const cleanup = deferred<void>();
+      close.mockReturnValueOnce(cleanup.promise);
+      const stopping = cap.stop();
+      expect(onActive.mock.calls).toEqual([[true], [false]]);
+      tracks = [new FakeTrack()];
+      await start();
+      cleanup.resolve();
+      await stopping;
+      tracks[0].end();
+      await cap.stop();
+      expect(onActive.mock.calls).toEqual([[true], [false], [true], [false]]);
+    });
     it('coalesces double start, resumes suspended audio and releases on stop', async () => {
       const { cap, start } = make();
       await Promise.all([start(), start()]);

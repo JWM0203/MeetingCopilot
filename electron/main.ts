@@ -286,7 +286,14 @@ function bootstrap(): void {
     } else {
       await sidecar.stop(); // switched away from local — reclaim its RAM/VRAM
     }
-    asr.start(opts);
+    // Only remote engines can sleep. Keep the Python sidecar and local GPU warm.
+    const remote = settings.data.asr.backend;
+    if (opts.cloud && (remote === 'cloud' ||
+        (remote === 'cloud-realtime' && /^wss?:\/\//i.test(opts.cloud.baseUrl)))) {
+      asr.prepareCloud(buildAsrOptions);
+    } else {
+      asr.start(opts);
+    }
   }
 
   const safeCipher: SecretCipher = {
@@ -562,7 +569,7 @@ function bootstrap(): void {
     ensureTray();
   }
 
-  /** normal boot: warm the ASR worker, bind hotkeys, show the overlay */
+  /** Configure ASR, bind hotkeys and show the overlay. */
   function startMainApp(): void {
     void startAsr();
     if (settings.data.rag.enabled && settings.data.rag.rootPath) {
@@ -750,9 +757,12 @@ function bootstrap(): void {
     let lastCaptureStartedAt: string | undefined;
     let lastCaptureStoppedAt: string | undefined;
 
-    ipcMain.on(IPC.captureStarted, () => {
+    ipcMain.on(IPC.captureStarted, (_event, channel: unknown) => {
+      if (channel !== 'me' && channel !== 'them') return;
+      if (!asr.capturing) lastCaptureStartedAt = new Date().toISOString();
+      asr.beginCapture(channel);
+      if (channel === 'me') return; // Tray commands and prefix warming follow the meeting only.
       console.log('[main] capture started');
-      lastCaptureStartedAt = new Date().toISOString();
       capturing = true;
       refreshTray(); // 开始转写 -> 停止转写
       if (!keepWarmTimer) {
@@ -764,16 +774,18 @@ function bootstrap(): void {
         }, 60_000);
       }
     });
-    ipcMain.on(IPC.captureStopped, (_event, meetingOnly?: boolean) => {
+    ipcMain.on(IPC.captureStopped, (_event, channel: unknown) => {
+      if (channel !== 'me' && channel !== 'them') return;
+      asr.endCapture(channel);
+      if (!asr.capturing) lastCaptureStoppedAt = new Date().toISOString();
+      if (channel === 'me') return;
       console.log('[main] capture stopped');
-      lastCaptureStoppedAt = new Date().toISOString();
       capturing = false;
       refreshTray();
       if (keepWarmTimer) {
         clearInterval(keepWarmTimer);
         keepWarmTimer = null;
       }
-      asr.flush(meetingOnly === true ? 'them' : undefined);
     });
     ipcMain.handle(IPC.settingsGet, () => publicSettings());
     // pull-based replay: renderer asks after subscribing, so instant-ready
@@ -934,7 +946,8 @@ function bootstrap(): void {
         weakCrypto: settings.getPublic().weakCrypto,
         knowledgeChars: knowledge.chars,
         capture: {
-          active: capturing,
+          active: asr.capturing,
+          channels: asr.activity,
           lastStartedAt: lastCaptureStartedAt,
           lastStoppedAt: lastCaptureStoppedAt,
         },

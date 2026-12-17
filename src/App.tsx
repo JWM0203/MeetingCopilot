@@ -8,6 +8,7 @@ import type {
   KbSlot,
   LlmAskPayload,
   PublicSettings,
+  Speaker,
   StoredSession,
 } from '../shared/protocol';
 import {
@@ -113,17 +114,24 @@ export function App() {
   const tRef = useRef<Dict>(t);
   tRef.current = t;
 
+  // Device switches, manual stops and unexpected track loss share this boundary.
+  const captureChanged = (channel: Speaker) => (active: boolean) => {
+    if (active) window.mc.captureStarted(channel);
+    else {
+      window.mc.captureStopped(channel);
+      setPartials((p) => ({ ...p, [channel]: undefined }));
+    }
+    if (channel === 'me') setMicActive(active);
+    else setCapturing(active);
+  };
   const onMeetingAudioEnded = () => {
-    window.mc.captureStopped(true);
-    setCapturing(false);
     setAsr((s) => setError(s, 'capture', tRef.current.app.captureTrackEnded));
   };
-  if (!loopbackRef.current) loopbackRef.current = new LoopbackCapture(onMeetingAudioEnded);
-  if (!themInputRef.current) themInputRef.current = new MicCapture(onMeetingAudioEnded);
+  if (!loopbackRef.current) loopbackRef.current = new LoopbackCapture(onMeetingAudioEnded, captureChanged('them'));
+  if (!themInputRef.current) themInputRef.current = new MicCapture(onMeetingAudioEnded, captureChanged('them'));
   if (!micRef.current) micRef.current = new MicCapture(() => {
-    setMicActive(false);
     setAsr((s) => setError(s, 'mic', tRef.current.app.micTrackEnded));
-  });
+  }, captureChanged('me'));
   settingsRef.current = settings;
   sessionsRef.current = sessions;
   currentIdRef.current = currentId;
@@ -459,8 +467,6 @@ export function App() {
       } else {
         await loopbackRef.current!.start((buf, ts) => window.mc.sendPcm(buf, ts, 'them'));
       }
-      window.mc.captureStarted();
-      setCapturing(true);
       setAsr((s) => clearError(s, 'capture'));
       prewarm(true); // ▶ = the meeting starts — build the KV prefix cache now
     } catch (e) {
@@ -475,8 +481,6 @@ export function App() {
         ? themInputRef.current!
         : loopbackRef.current!;
     await cap.stop();
-    window.mc.captureStopped();
-    setCapturing(false);
   }, []);
 
   // 🎤 独立麦克风采集：只转麦克风(我)，与系统声音互不影响，按钮直接控制起停
@@ -484,12 +488,10 @@ export function App() {
     const mic = micRef.current!;
     if (mic.running) {
       await mic.stop();
-      setMicActive(false);
       return;
     }
     try {
       await mic.start(settings?.audio.micDeviceId, (buf, ts) => window.mc.sendPcm(buf, ts, 'me'));
-      setMicActive(true);
       setAsr((s) => clearError(s, 'mic'));
       if (mics.length === 0) void listMics().then(setMics).catch(() => undefined);
     } catch (e) {
@@ -564,9 +566,8 @@ export function App() {
         await mic.stop();
         await mic
           .start(deviceId || undefined, (buf, ts) => window.mc.sendPcm(buf, ts, 'me'))
-          .then(() => { setMicActive(true); setAsr((s) => clearError(s, 'mic')); })
+          .then(() => setAsr((s) => clearError(s, 'mic')))
           .catch((e) => {
-            setMicActive(false);
             setAsr((s) => setError(s, 'mic', tRef.current.app.micStartFail((e as Error).message)));
           });
       }
@@ -589,8 +590,6 @@ export function App() {
         )
         .then(() => setAsr((s) => clearError(s, 'capture')))
         .catch((e) => {
-          window.mc.captureStopped();
-          setCapturing(false);
           setAsr((s) => setError(s, 'capture', tRef.current.app.themInputSwitchFail((e as Error).message)));
         });
     }
@@ -763,8 +762,8 @@ export function App() {
    * same main-process error turn — but it never blocks transcription.
    */
   const health = useMemo(
-    () => (settings ? deriveServiceHealth({ settings, asr, capturing }) : null),
-    [settings, asr, capturing],
+    () => (settings ? deriveServiceHealth({ settings, asr, capturing: capturing || micActive }) : null),
+    [settings, asr, capturing, micActive],
   );
   const answersReady = health?.answersAvailable ?? true;
 
@@ -778,7 +777,7 @@ export function App() {
           <button
             className={capturing ? 'btn btn-live' : 'btn btn-primary'}
             onClick={() => (capturing ? void stopCapture() : void startCapture())}
-            disabled={asr.phase !== 'ready'}
+            disabled={!capturing && asr.phase !== 'ready'}
             {...hintProps(captureKindForPlatform(window.mc.platform) === 'loopback'
                 ? capturing
                   ? t.titlebar.stopTitle
@@ -997,7 +996,7 @@ export function App() {
       <StatusBar
         backend={settings?.asr.backend}
         asr={asr}
-        capturing={capturing}
+        capturing={capturing || micActive}
         hud={showHud ? hud : undefined}
         health={health ?? undefined}
         onOpenHealth={() => setShowHealth((v) => !v)}

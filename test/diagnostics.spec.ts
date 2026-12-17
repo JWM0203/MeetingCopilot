@@ -219,6 +219,15 @@ describe('buildDiagnosticsReport', () => {
     expect(report).toContain(`${resume.length} chars (content excluded)`);
   });
 
+  it('distinguishes silent input, forwarded frames and returned results without exposing audio or text', () => {
+    const report = buildDiagnosticsReport(facts(seededStore(), { capture: { active: true, channels: {
+      them: { active: false, frames: 18, signalFrames: 0, forwarded: 18, partials: 0, finals: 0 },
+      me: { active: true, frames: 12, signalFrames: 9, forwarded: 12, partials: 4, finals: 1 },
+    } } }));
+    expect(report).toMatch(/Meeting input +: active=no frames=18 signalFrames=0 forwarded=18 partials=0 finals=0/);
+    expect(report).toMatch(/Microphone input +: active=yes frames=12 signalFrames=9 forwarded=12 partials=4 finals=1/);
+  });
+
   it('states the facts a supporter actually needs', () => {
     const report = buildDiagnosticsReport(facts(seededStore()));
     expect(report).toContain('MeetingCopilot Diagnostic Report');

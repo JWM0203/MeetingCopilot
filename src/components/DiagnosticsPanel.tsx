@@ -53,7 +53,7 @@ export function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
   return (
     <div className="settings diagnostics-panel">
       <div className="settings-section">{t.diagnostics.title}</div>
-      <div className="settings-hint">{t.diagnostics.intro}</div>
+      <div className="settings-hint">{t.diagnostics.intro} {t.diagnostics.audioHint}</div>
 
       {error ? (
         <div className="settings-warn">{error}</div>

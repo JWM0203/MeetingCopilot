@@ -5,6 +5,13 @@ const ready: AsrUiState = { phase: 'ready', workerState: 'listening' };
 const readyEvent = { kind: 'ready' as const, ep: 'cpu', gpuSuspect: false, loadMs: 0, warmMs: 0 };
 
 describe('ASR warning recovery', () => {
+  it('allows cloud capture in standby without claiming a loaded engine or clearing a lost mic', () => {
+    const lost = setError(ready, 'mic', 'disconnected');
+    const state = updateAsrUiState(lost, { kind: 'status', state: 'standby', queuedSegments: 0 });
+    expect(state).toMatchObject({ phase: 'ready', workerState: 'standby', lastError: 'disconnected' });
+    expect(state.ep).toBeUndefined();
+  });
+
   it('clears a recovered fatal engine error when the engine becomes ready', () => {
     const failed = updateAsrUiState(ready, { kind: 'error', message: 'connection lost', fatal: true });
     expect(failed.phase).toBe('error');
