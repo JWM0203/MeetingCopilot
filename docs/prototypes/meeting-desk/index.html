@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MeetingCopilot · 离线交互演示</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#191b1e;--side:#151719;--input:#232629;--fg:#f0f2f3;--text:#d4d7da;--dim:#a1a7ac;
+--quiet:#878e96;--hair:#ffffff12;--line:#ffffff1d;--hover:#ffffff0b;--mint:#a6ebc9;--soft:#9aefbd0d;--focus:#95d7b580;
+--surface:#25282b;--solid:#14291e;--muted:#f3b797;--drop:0 12px 32px #0006,0 0 0 1px #0003;--size:1}
+:root.light{color-scheme:light;--bg:#fff;--side:#f6f7f6;--input:#f7f8f8;--fg:#171e21;--text:#394145;--dim:#626e75;
+--quiet:#67747b;--hair:#18282015;--line:#18282022;--hover:#1828200b;--mint:#137252;--soft:#0981580d;--focus:#13725273;
+--surface:#fff;--solid:#fff;--muted:#a04911;--drop:0 12px 32px #1a312526,0 0 0 1px #fff3}
+body{margin:0;height:100vh;height:100dvh;display:grid;place-items:center;overflow:hidden;color:var(--fg);font:14px/1.5 "Segoe UI Variable Text","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+background:#203838;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit;background:none;border:none;padding:0;min-width:0}button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:7px;transition:background-color .15s,color .15s;white-space:nowrap}
+button:hover{background-color:var(--hover);color:var(--fg)}button:active{transform:translateY(1px)}button[disabled]{opacity:.45;cursor:default;transform:none}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}button[aria-expanded=true]{background-color:var(--hover);color:var(--mint)}
+svg{width:18px;height:18px;display:block;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none;pointer-events:none}
+::selection{background:var(--mint);color:var(--solid)}h1,h2,p{margin:0}h1,h2{font-size:14px;line-height:1.3;font-weight:600}
+header,.controls,.session,.clock,.head,h2,.mode,.tools,.spk,.inline,.entry,.mobile,.progress,.logo,.bottom{display:flex;align-items:center}
+#shell{container:desk / size;position:relative;isolation:isolate;width:min(100vw,1080px);height:min(100dvh,665px);background:rgb(var(--panel) / var(--alpha));overflow:hidden;box-shadow:0 38px 90px #09141361,0 10px 20px #101c1729;
+backdrop-filter:blur(var(--blur)) saturate(110%);-webkit-backdrop-filter:blur(var(--blur)) saturate(110%)}
+@media(min-width:1100px) and (min-height:694px){#shell{width:min(88vw,1080px);height:min(78dvh,665px);border-radius:20px;outline:1px solid var(--line)}}
+.app{--pad:clamp(19px,3.6cqw,43px);--rail:clamp(14px,2.55cqw,28px);--inset:12px;--row:clamp(56px,10.4cqh,68px);--head:clamp(60px,11.8cqh,83px);
+height:100%;display:grid;grid-template-rows:var(--row) minmax(0,1fr)}
+header{padding:0 calc(var(--rail) - 6px) 0 var(--rail);justify-content:space-between;gap:10px;border-bottom:1px solid var(--hair);user-select:none}
+.logo{gap:8px;font-weight:630;letter-spacing:-.03em;font-size:15px}
+.brand{width:25px;height:25px;color:var(--mint);stroke-width:2.4}
+.session{gap:12px;min-width:0}.session-name{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#sessions{font-size:14px;padding:6px 5px;font-weight:550;min-width:0;gap:7px;margin:0 -5px}#sessions svg{width:14px;color:var(--dim)}
+.sep{height:17px;width:1px;flex:none;background:var(--line)}.session .sep{margin:0 3px}.demo{color:var(--dim);font-size:11px;letter-spacing:.05em;border:1px solid var(--line);padding:1px 5px;border-radius:5px;white-space:nowrap}
+.controls{gap:4px;color:var(--text);flex:none}.controls .sep{margin:0 7px}.icon{width:32px;height:32px;flex:none}
+.clock{gap:11px;margin-right:5px;cursor:default}.clock time,.spk time{font-family:"Cascadia Mono","Consolas",monospace;font-variant-numeric:tabular-nums}
+.clock time{font-size:14px;letter-spacing:.03em;color:var(--text)}.signal{height:22px;display:flex;align-items:center;gap:2.4px;color:var(--mint)}
+.signal i{display:block;width:2px;height:var(--h);background:currentColor;border-radius:1px;animation:sample 1.3s var(--d) ease-in-out infinite alternate}
+@keyframes sample{from{transform:scaleY(.44)}to{transform:scaleY(1)}}
+.paused .signal{color:var(--dim)}.paused .signal i{animation:none;height:2px}.paused #pause,#mic[aria-pressed=false]{color:var(--muted)}
+.panels{display:grid;grid-template-columns:38% minmax(0,1fr);min-height:0}
+aside,.right{display:grid;grid-template-rows:var(--head) minmax(0,1fr) auto;min-height:0;min-width:0}
+aside{background:var(--rail-tint);border-right:1px solid var(--hair)}
+.head{justify-content:space-between;gap:10px;user-select:none}.head h2{gap:8px;font-weight:600}.head h2 svg{width:17px;color:var(--dim)}
+aside .head{padding:0 calc(var(--rail) - 6px) 0 var(--rail)}
+#allTrans{color:var(--dim)}#allTrans[aria-pressed=true]{color:var(--mint);background:var(--soft)}
+.scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent}
+.scroll:hover,.scroll:focus-within{scrollbar-color:var(--line) transparent}
+#lines{padding:0 calc(var(--rail) - var(--inset));scroll-padding:8px}
+.line{border-radius:10px;position:relative;padding:9px var(--inset) 11px;cursor:pointer;transition:background-color .15s}
+.line+.line{margin-top:calc(clamp(0px,1.1cqh,8px) + var(--rhythm,0px))}.line:hover,.line:focus-within{background:var(--hover)}
+.line.selected{background:var(--soft)}.line.selected:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;background:var(--mint);border-radius:2px}
+.spk{font-size:12px;gap:9px;color:var(--dim);height:20px;position:relative;font-weight:550}.spk time{font-weight:400;color:var(--quiet);font-size:12px}
+.line.selected .spk{color:var(--mint)}.line p{font-size:clamp(14px,1.57cqw,16px);line-height:1.67;color:var(--text);margin-top:5px;text-wrap:pretty}
+.line.selected p{color:var(--fg)}.line .trans{color:var(--dim);font-size:13px;line-height:1.5}.inline{margin-left:auto;gap:4px;visibility:hidden}
+.line.selected .inline,.line:hover .inline,.line:focus-within .inline{visibility:visible}
+.inline button{padding:2px 5px;height:25px;color:var(--dim);font-size:12px;font-weight:500;gap:4px}
+.inline button svg{width:15px;height:15px}.inline button:hover{color:var(--fg)}.inline .ask,.inline [aria-pressed=true]{color:var(--mint)}
+.bottom{justify-content:space-between;padding:12px calc(var(--rail) - 5px) 20px var(--rail);font-size:12px;color:var(--dim)}
+.bottom button{padding:5px 7px;font-size:12px}.bottom svg{width:15px;height:15px}
+.progress{gap:5px}.progress svg{color:var(--mint)}.paused .progress svg{color:var(--dim)}
+.right{padding:0 var(--pad) var(--rail);position:relative}.right h2 svg{color:var(--mint);height:20px;width:20px}
+.mode{padding:3px;gap:2px;background:var(--side);border-radius:8px;box-shadow:inset 0 0 0 1px var(--hair)}
+.mode button{height:25px;padding:0 12px;color:var(--dim);font-size:12px;border-radius:6px}
+.mode button[aria-pressed=true]{background:var(--input);color:var(--fg);box-shadow:0 1px 3px #0002,inset 0 0 0 1px var(--hair)}
+#reading{margin:0 -10px;padding:clamp(13px,4.1cqh,35px) 10px 10px}
+#answer{font-size:calc(clamp(18px,2.07cqw,22px) * var(--size));color:var(--text);line-height:1.84;letter-spacing:.014em;text-wrap:pretty}
+#answer p+p{margin-top:.85em}
+.lead{color:var(--fg);font-size:1.29em;font-weight:600;line-height:1.56;letter-spacing:.01em;text-wrap:pretty}
+mark{position:relative;color:var(--mint);background:none}
+.prompt{display:none;align-items:baseline;gap:8px;color:var(--dim);font-size:14px;margin:0 0 12px}.prompt svg{width:15px;height:15px;transform:translateY(2px);flex:none}
+.prompt.follow{display:flex}
+.tools{gap:5px;color:var(--quiet);margin:clamp(12px,4.2cqh,28px) 0 0 -6px}.tools button{width:31px;height:29px}.tools svg{width:17px;height:17px}
+.tools .sep{height:14px;margin:0 5px}.tools #font{font:17px Georgia,serif}.tools #english{font-size:12px;font-weight:550}.tools #english[aria-pressed=true]{color:var(--mint)}
+.entry{border:1px solid var(--line);border-radius:14px;background:var(--input);gap:9px;padding:9px;margin-top:12px;transition:border-color .2s,box-shadow .2s}
+.entry:focus-within{border-color:var(--focus);box-shadow:0 0 0 3px var(--soft)}.entry input{flex:auto;font-size:14px;line-height:1.8;outline:none}
+.entry input::placeholder{color:var(--dim)}.entry button{height:32px;width:32px;color:var(--dim);flex:none;border-radius:9px}
+.entry #send{background:var(--mint);color:var(--solid)}.entry #send svg{stroke-width:2}.entry #send:disabled{background:var(--line);color:var(--dim);opacity:.87}
+.mobile{display:none}
+.swap{animation:enter .22s ease-out both}@keyframes enter{from{opacity:.3;transform:translateY(4px)}to{opacity:1;transform:none}}
+.app.focus .panels{grid-template-columns:minmax(0,1fr)}.focus aside{display:none}.focus .prompt{display:flex}
+.focus .right{width:min(100%,820px);margin:auto;align-self:stretch;height:100%}
+.focus #answer{font-size:calc(clamp(18px,2.72cqw,27px)*var(--size))}.focus #reading{padding-top:clamp(6px,1.8cqh,20px)}
+.focus-btn{display:none}.focus .focus-btn{display:inline-flex;margin-right:14px;font-size:12px;color:var(--dim);padding:4px 8px}.right .head .mode{margin-left:auto}
+.pop{position:absolute;background:var(--surface);box-shadow:var(--drop);border:1px solid var(--hair);border-radius:13px;color:var(--fg);z-index:3;overflow:auto;max-height:calc(100% - 18px);min-width:204px;max-width:min(320px,calc(100% - 16px));padding:6px;font-size:13px}
+.pop h2{font-size:12px;color:var(--dim);margin:7px 10px}.pop hr{border:none;border-top:1px solid var(--line);margin:5px}
+.pop button{display:flex;text-align:left;justify-content:flex-start;font-size:13px;padding:8px 10px;gap:11px;width:100%}.pop button svg{width:16px;height:16px;color:var(--dim)}.pop button:hover,.pop button:focus-visible{background:var(--hover)}
+.pop kbd{margin-left:auto;padding-left:14px;font:12px "Segoe UI Variable Text","Microsoft YaHei",sans-serif;color:var(--dim)}.pop .checked{color:var(--mint)}.pop .checked svg{color:var(--mint)}
+.tip,.toast{position:absolute;z-index:5;pointer-events:none;max-width:90%;font-size:12px;line-height:1.5;border:1px solid var(--line);padding:5px 9px;background:var(--surface);color:var(--fg);box-shadow:var(--drop);border-radius:7px}
+.toast{bottom:15px;left:50%;transform:translateX(-50%);padding:7px 13px}
+@container desk (max-width:850px){.session .sep,.logo span{display:none}.session{gap:10px}.controls{gap:2px}.line p{line-height:1.58}.panels{grid-template-columns:40% minmax(0,1fr)}.signal i:nth-child(2n){display:none}}
+@container desk (max-height:475px) or (max-width:720px){
+.app{--row:46px;--head:45px;--pad:20px;--rail:16px;--inset:9px}
+#reading{padding:8px 10px}.line{padding-block:6px}.line p{margin-top:2px;font-size:13px}.spk,.spk time,.bottom{font-size:11px}.line+.line{margin-top:calc(3px + var(--rhythm,0px))}
+.right{padding-bottom:13px}.entry{padding:5px;margin-top:6px;border-radius:11px}.entry button{height:28px;width:28px}.entry input{font-size:13px}
+#answer{font-size:calc(16px * var(--size));line-height:1.7}.lead{font-size:1.22em}
+#answer p+p{margin-top:.6em}.tools{margin-top:10px}.tools button{width:28px;height:26px}.bottom{padding-block:4px 8px}
+h2,#sessions{font-size:13px}.head h2{gap:6px}.head h2 svg{width:16px}.mode button{height:22px;padding:0 9px}
+.inline{gap:1px}.inline button{padding:2px 4px;height:20px}.controls .icon{width:28px;height:28px}.clock{gap:8px}
+}
+@container desk (max-width:585px){
+.logo,.controls .sep,.signal,#focus{display:none}.session{gap:6px}.clock{margin:0}.clock time{font-size:12px}.demo{font-size:10px}
+.panels{grid-template-columns:1fr}.app:not(.focus) .right,.app.focus aside{display:none}
+.mobile{display:flex;gap:6px}.mobile button{padding:4px 8px;font-size:12px}.line p{font-size:15px}
+.focus .right{--pad:17px}.focus #answer{font-size:calc(17px * var(--size))}.right .head h2{display:none}
+.focus .focus-btn{margin:0;font-size:13px}.entry{margin-top:8px}.app{--head:52px}
+}
+@media(max-width:585px){#shell{height:100dvh}}
+@container desk (max-width:350px){.demo{font-size:9px}.session-name{max-width:76px}.controls .icon{width:26px}.controls{gap:0}.app{--rail:12px}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (hover:none){.inline{visibility:visible}}
+/* An offline stage behind the glass. No desktop capture or device permissions. */
+#scenery,#scenery>div,#lake{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;user-select:none}
+#scenery:after{content:"";position:absolute;inset:0;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.79' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.42' filter='url(%23g)'/%3E%3C/svg%3E");background-size:145px;opacity:.28}
+#lake{stroke:none}
+#conference{display:grid;grid-template-rows:8vh 1fr 9vh;background:#12161e;color:#e4e9f5}
+.call-title,.call-foot{display:flex;align-items:center;padding:0 3vw;gap:14px}.call-title span{font-size:12px;color:#93bda5}.call-foot{justify-content:center;gap:4vw;color:#dee8ed}
+.deck{display:grid;grid-template-columns:minmax(0,1fr) 15%;gap:1vw;min-height:0;padding:0 1.5vw}
+.slide{background:#ebeae1;color:#1d5152;padding:6% 7%;display:flex;flex-direction:column;justify-content:space-between;font-size:min(1.65vw,3vh);overflow:hidden}
+.slide strong{font-size:2.6em;letter-spacing:-.03em}.slide small{font-size:.8em}.plot{display:flex;justify-content:space-between;align-items:center;gap:1vw;height:52%;border-block:1px solid #304e4836}.plot strong{display:block;font-size:4em}.plot p{font-size:.8em}
+.bars{width:52%;height:74%;display:flex;align-items:end;gap:5%}.bars span{flex:1;background:#739e93}.bars span:last-child{background:#d88c60}
+.attendees{display:grid;gap:1vh;grid-template-rows:repeat(3,1fr)}.attendees div{position:relative;background:#222732;border-radius:9px;padding:10px;display:flex;align-items:end;font-size:12px}
+.attendees b{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:6vw;aspect-ratio:1;display:grid;place-items:center;border-radius:50%;font-size:2vw;background:#967a59}.attendees div:nth-child(2) b{background:#566a94}.attendees div:last-child b{background:#3b776d}
+#document{display:flex;color:#2c3336;background:#fefefe}.doc-rail{background:#f5f6f7;border-right:1px solid #e5e6e8;width:19vw;flex:none;padding:4vh 1.7vw;display:grid;align-content:start;gap:6px;font-size:clamp(11px,1.25vw,17px)}
+.doc-rail b{margin:0 0 2vh .8vw}.doc-rail span{padding:9px .8vw;color:#5f686f}.doc-rail span:nth-child(4){background:#dde8f4;border-radius:6px;color:#32547a}
+#document article{margin:0 auto;width:min(64vw,110vh);padding-top:6vh;font-size:clamp(14px,1.55vw,23px);line-height:2;color:#475456}
+#document small{color:#80858b;font-size:.8em}#document h1{font-size:2em;color:#1d282c;margin:6vh 0 2vh}#document h2{font-size:1.25em;color:#242d35;margin:3vh 0 1.5vh}
+/* Only the two panel fills use the opacity preference. */
+:root{--panel:20 23 27;--alpha:.55;--blur:18px;--rail-tint:rgb(15 18 22 / .20);--pill:#ffffff12;--glass-line:#ffffff34;--shadow:#040d14c9}
+:root.light{--panel:255 255 255;--rail-tint:#f3f5f725;--pill:#14232e0e;--glass-line:#ffffffb0;--shadow:#ffffffa1}
+#shell{outline-color:var(--glass-line)}
+#app{--dim:#ced6da;--quiet:#b1bdc6;--text:#f0f3f5;--fg:#fff;--mint:#a9fbd2;--soft:#0d282858;--line:#ffffff32;--hair:#ffffff21;--input:#24292def;--side:#13181c8c;
+text-shadow:0 1px 3px #08161d50}
+.light #app{--dim:#364448;--quiet:#435254;--text:#16292d;--fg:#0f191f;--mint:#00543c;--soft:#effff760;--line:#192b3133;--hair:#16283126;--input:#fafcfbf5;--side:#ffffff73;text-shadow:0 1px 3px #fff3}
+#app button{text-shadow:inherit}.entry,.mode,#app .entry button,#app .mode button{text-shadow:none}
+#app .mode button,#app .entry input,#app .entry input::placeholder,#app .entry button:not(#send){color:var(--dim)}
+#app .mode [aria-pressed=true],#app .entry input{color:var(--fg)}
+#app .entry input::placeholder{opacity:.76}
+:root.solid{--panel:25 27 30}.solid #app{--text:#d4d7da;--fg:#f0f2f3;--dim:#a1a7ac;--quiet:#878e96;--mint:#a6ebc9;--soft:#9aefbd0d;--hair:#ffffff12;--line:#ffffff1d;text-shadow:none}
+.solid.light{--panel:255 255 255}.solid.light #app{--text:#394145;--fg:#171e21;--dim:#626e75;--quiet:#67747b;--mint:#137252;--soft:#0981580d;--hair:#18282015;--line:#18282022;text-shadow:none}
+:root.clear #app{text-shadow:0 1px 3px var(--shadow),0 0 8px var(--shadow)}
+.light #app .mode{background:#ffffffa8}
+#settings,#glass{height:32px;padding:0 7px;font-size:13px}#glass{font-size:12px;gap:7px;font-variant-numeric:tabular-nums}
+.half{width:15px;height:15px;display:inline-block;border:1.65px solid currentColor;border-radius:50%;background:linear-gradient(90deg,currentColor 50%,transparent 50%);transform:rotate(35deg)}
+#health{margin-left:-7px}#add.active{color:var(--mint);background:var(--soft)}
+#hud{width:auto;color:var(--dim);font:12px Consolas,monospace;padding:0 7px;letter-spacing:-.02em}
+#reference{margin-top:16px;text-align:left;white-space:normal;padding:5px 9px;background:var(--pill);font-size:12px;color:var(--text)}#reference svg{width:15px}
+#dock,#restore{position:fixed;left:50%;transform:translateX(-50%);background:#131d21d9;box-shadow:inset 0 0 0 1px #ffffff24,0 6px 22px #09151d35;color:#f4f7f7;backdrop-filter:blur(19px);bottom:max(18px,calc((100dvh - 665px) / 4 - 22px));border-radius:15px;align-items:center;gap:14px;padding:7px 16px 7px 8px;font-size:13px}
+#dock{display:none;--dim:#ccd9dc;--fg:#fff;--mint:#a6ebc9;--line:#ffffff32;--hover:#ffffff0f;--pill:#ffffff18}
+#dock .sep{height:20px}#restore{bottom:22px;padding:12px 18px;color:#a6ebc9}#restore kbd{opacity:.75}
+@media(min-width:1100px) and (min-height:694px){#dock{display:flex}#shell{margin-bottom:34px}}
+.picks{display:flex;align-items:center;gap:3px}.picks button{gap:6px;height:31px;font-size:12px;padding:0 11px;color:var(--dim)}.picks svg{width:15px;height:15px}
+.picks button[aria-pressed=true]{color:var(--fg);background:var(--pill)}
+.range{display:flex;align-items:center;gap:11px;font-size:12px;white-space:nowrap;color:var(--dim)}
+.range output,.op-header output{font-variant-numeric:tabular-nums;min-width:34px;text-align:right;color:var(--mint)}
+input[type=range]{margin:0;appearance:none;display:block;flex:1;height:24px;width:100%;cursor:pointer;outline-offset:2px;--fill:47%}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--mint) var(--fill),var(--line) var(--fill))}
+input[type=range]::-webkit-slider-thumb{appearance:none;margin-top:-5px;width:14px;height:14px;background:var(--fg);border-radius:50%;box-shadow:0 1px 5px #0003}
+input[type=range]::-moz-range-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--mint) var(--fill),var(--line) var(--fill))}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--fg)}
+#dock input{width:145px}.pop.preview{width:267px;padding:15px 17px}.op-header,.op-stops,.pref,.seg,.drawer-head,#actions,#tabs,.choice-grid{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.op-header{font-size:13px;margin-bottom:5px}.op-header label{font-weight:550}.op-stops{gap:5px;margin:4px 0 8px}
+.op-stops button,.pop .op-stops button{flex:1;justify-content:center;font-size:12px;color:var(--dim);padding:4px}
+.op-stops button[aria-pressed=true]{color:var(--mint);background:var(--soft)}
+.pop .picks button{justify-content:center;padding:5px;gap:5px;font-size:12px;width:auto;flex:1}.pop .picks button svg{width:14px}
+.pop .picks{margin-top:10px;border-top:1px solid var(--hair);padding-top:12px}
+#shade{position:absolute;inset:0;z-index:4;display:flex;justify-content:flex-end;background:#0a101417}
+#drawer{width:min(374px,100%);height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;background:var(--bg);border-left:1px solid var(--line);box-shadow:-18px 0 50px #0409112b;animation:slide .19s ease-out}
+@keyframes slide{from{opacity:.3;transform:translateX(24px)}to{transform:none;opacity:1}}
+.drawer-head{justify-content:flex-start;padding:17px 15px 12px 22px}.drawer-head h2{gap:8px;font-size:16px}.drawer-head svg{color:var(--dim)}
+#dismiss{margin-left:auto}#tabs{justify-content:space-between;border-bottom:1px solid var(--line);padding:0 18px;gap:0}#tabs:empty{padding:0}
+#tabs button{position:relative;height:38px;color:var(--dim);font-size:13px;padding:0 6px}
+#tabs button[aria-current=true]{color:var(--mint);font-weight:600}
+#tabs button[aria-current=true]:after{content:"";position:absolute;inset:auto 5px -1px;height:2px;background:var(--mint);border-radius:2px}
+#sheet{padding:3px 22px 14px;scrollbar-color:var(--line) transparent;font-size:13px}
+#sheet h3{color:var(--dim);font-size:12px;font-weight:500;margin:20px 0 10px}#sheet h3:first-child{margin-top:15px}
+.pref{padding:13px 0;min-height:48px}.pref+.pref{border-top:1px solid var(--hair)}
+.pref small,.footnote{display:block;margin-top:3px;color:var(--dim);font-size:12px;line-height:1.6}
+.pref>span:first-child{min-width:0}.pref .chev{display:flex;align-items:center;gap:7px;color:var(--dim);font-size:12px}
+button.pref{width:100%;text-align:left;white-space:normal;border-radius:0}button.pref:hover{color:var(--mint);background:transparent}
+#sheet hr{border:0;border-top:1px solid var(--hair);margin:6px 0}
+.seg{padding:3px;background:var(--pill);border-radius:8px;gap:2px}
+.seg button{height:27px;font-size:12px;color:var(--dim);flex:1;padding:0 11px}
+.seg button[aria-pressed=true]{background:var(--surface);box-shadow:0 1px 4px #0002;color:var(--fg)}
+#sheet select,#rename{padding:7px 8px;background:var(--input);border:1px solid var(--line);border-radius:7px;font:inherit;color:var(--text);max-width:65%;font-size:12px}
+#rename{width:100%;max-width:100%;font-size:14px;padding:10px 12px}
+.toggle,.pop button.toggle{position:relative;height:20px;flex:none;width:34px;border-radius:14px;padding:0;background:var(--quiet)}
+.toggle:after{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:var(--bg);border-radius:50%;transition:transform .14s}
+.toggle[aria-checked=true],.pop button.toggle[aria-checked=true]{background:var(--mint)}.toggle[aria-checked=true]:after{transform:translateX(14px)}
+.preview .pref{padding:5px 0;min-height:30px}
+#actions{padding:12px 20px;border-top:1px solid var(--line);justify-content:flex-end;background:var(--bg)}
+#actions span{margin-right:auto;font-size:12px;color:var(--dim)}
+#actions button,.action{border:1px solid var(--line);padding:6px 14px;font-size:13px}
+#actions .primary,.primary{color:var(--solid);background:var(--mint);border-color:transparent;font-weight:600}
+.choice-grid{gap:11px}.choice-grid button{display:grid;flex:1;justify-content:stretch;gap:6px;color:var(--dim);font-size:12px}
+.choice-grid button:hover{background:none}.choice-grid button[aria-pressed=true]{color:var(--mint)}
+.choice-grid button[aria-pressed=true] .swatch{box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--mint)}
+.swatch{height:63px;border-radius:7px;background:linear-gradient(130deg,#395965,#b4c4b8 54%,#f1c695 75%,#b7a797);position:relative;overflow:hidden;color:#e4ece8;--card:#181d20df;--hi:#a6ebc9}
+.swatch.day{--card:#ffffffdd;color:#293139;--hi:#137252}
+.swatch:before{content:"";position:absolute;inset:0;background:linear-gradient(150deg,#74948a,#183a40);clip-path:polygon(0 22%,70% 90%,100% 53%,100% 100%,0 100%)}
+.swatch b{position:absolute;inset:10px 13px -6px;border-radius:6px;background:var(--card);box-shadow:0 1px 6px #0004}
+.swatch b:before,.swatch b:after{content:"";position:absolute;top:11px;left:9px;width:24%;height:3px;border-radius:2px;background:currentColor;box-shadow:0 10px currentColor,0 18px currentColor,0 31px currentColor;opacity:.46}
+.swatch b:after{left:41%;width:43%;height:5px;background:var(--hi);box-shadow:0 14px currentColor,0 22px currentColor;opacity:.96}
+.level{display:flex;gap:3px;margin:0 0 14px}.level i{height:6px;border-radius:2px;background:var(--line);flex:1}.level i.lit{background:var(--mint);animation:meter .8s ease-in-out infinite alternate}
+@keyframes meter{to{opacity:.28}}
+.pref kbd{font:12px Consolas,monospace;color:var(--text);padding:2px 6px;border-radius:5px;background:var(--pill);white-space:nowrap}
+.docname{display:flex;align-items:center;gap:8px;cursor:pointer}.docname input{accent-color:var(--mint);width:15px;height:15px;margin:0 2px}
+.shot-preview{border-radius:9px;background:#ecebe0;color:#19544d;margin:18px 0;padding:21px}.shot-preview b{font-size:16px}.shot-preview strong{font-size:31px;display:block}.shot-preview p{font-size:12px}.shot-preview .plot{height:93px;border-bottom:0;margin-top:16px;padding-top:12px}
+.pop button{white-space:normal;overflow-wrap:anywhere}.pop kbd{white-space:nowrap}
+#sheet .picks{margin-bottom:5px}
+/* Reflow the live preview so a setting never cuts a line of the answer in half. */
+@container desk (min-width:720px){
+ #app[inert]{width:calc(100% - 374px);--rail:20px;--pad:26px}
+ #app[inert] .controls>:not(.clock),#app[inert] .logo span,#app[inert] .session .sep{display:none}
+ #app[inert] .panels{grid-template-columns:1fr}#app[inert] aside{display:none}
+ #app[inert] #answer{font-size:calc(clamp(17px,2cqw,21px) * var(--size))}
+ #app[inert] .prompt{display:flex}#app[inert] .focus-btn{display:none}
+ #app[inert] .right{width:100%;margin:0}
+}
+@container desk (min-width:720px) and (max-height:475px){#app[inert]{width:calc(100% - 336px)}}
+@container desk (width:720px){#app[inert]{width:calc(100% - 336px)}}
+@container desk (min-width:720px) and (max-width:845px){#app[inert]{--pad:16px}#app[inert] .clock{display:none}#app[inert] .signal{display:none}}
+@container desk (max-width:719px){#shade{background:#090f1754}#app[inert]{filter:blur(3px)}}
+@container desk (max-width:380px){#drawer{width:100%;border:0}}
+@container desk (max-height:620px){#sheet h3,#sheet h3:first-child{margin:12px 0 7px}.swatch{height:52px}.pref{padding:10px 0;min-height:44px}}
+@container desk (max-height:580px){.drawer-head{padding:10px 14px 6px 20px}#actions{padding:9px 18px}#sheet{padding-bottom:6px}.pref{padding:8px 0;min-height:40px}}
+@container desk (max-width:850px){#settings span{display:none}#glass,#settings{padding:0 6px}}
+@container desk (max-width:720px) or (max-height:475px){
+ .drawer-head{padding:8px 9px 4px 15px}#sheet{padding:0 16px 12px}#tabs{padding-inline:12px}#tabs button{height:34px}
+ #actions{padding:9px 14px}#actions button{padding:5px 11px}#drawer{width:min(336px,100%)}.pref{padding:9px 0;min-height:40px}
+ .swatch{height:50px}#sheet h3,#sheet h3:first-child{margin:12px 0 8px}.entry{gap:4px}
+}
+@container desk (max-width:585px){#glass span,.clock,.session .demo{display:none}#glass,#settings{width:28px;padding:0}.controls{gap:1px}}
+@container desk (max-width:365px){#tabs button{padding:0 4px}#hud{font-size:10px}.tools{gap:2px}.seg button{padding:0 8px}}
+
+</style>
+</head>
+<body>
+<div id="scenery" aria-hidden="true">
+ <svg id="lake" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+   <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#426379"/><stop offset=".37" stop-color="#91acb2"/><stop offset=".68" stop-color="#fec993"/><stop offset="1" stop-color="#597e86"/></linearGradient>
+   <radialGradient id="glow" cx=".78" cy=".38" r=".56"><stop stop-color="#ffdfaa"/><stop offset=".23" stop-color="#f4bd96" stop-opacity=".86"/><stop offset=".59" stop-color="#db927f" stop-opacity=".26"/><stop offset="1" stop-color="#dd9077" stop-opacity="0"/></radialGradient>
+   <linearGradient id="water" x2="0" y2="1"><stop stop-color="#b7b9aa"/><stop offset=".29" stop-color="#789e9c"/><stop offset="1" stop-color="#2c5060"/></linearGradient>
+   <linearGradient id="pineShade" x2="0" y2="1"><stop stop-color="#0d262a"/><stop offset="1" stop-color="#081b21"/></linearGradient>
+   <g id="mountains"></g>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/><rect width="1600" height="1000" fill="url(#glow)"/>
+  <circle cx="1250" cy="376" r="54" fill="#ffebc4"/>
+  <use href="#mountains"/>
+  <rect y="643" width="1600" height="357" fill="url(#water)"/>
+  <use href="#mountains" transform="translate(0 1157.4) scale(1 -.8)" opacity=".55"/>
+  <g id="ripples"></g><g id="bank"></g>
+ </svg>
+ <div id="conference" hidden>
+  <div class="call-title"><i data-i="screen"></i><b>教研组周会</b><span>林老师正在共享屏幕</span></div>
+  <div class="deck">
+   <div class="slide"><small>教学实践　／　课堂互动</small><strong>课堂投票试点复盘</strong>
+    <div class="plot"><div><b>课堂参与率</b><strong>96<small>％</small></strong><p>较上周提升 12 个百分点</p></div>
+    <div class="bars"><span style="height:46%"></span><span style="height:67%"></span><span style="height:84%"></span><span style="height:96%"></span></div></div>
+    <small>信息技术教研组　　　　　　　　　　 02 / 06</small>
+   </div>
+   <div class="attendees"><div><b>林</b>林老师</div><div><b>周</b>周老师</div><div><b>我</b>我</div></div>
+  </div>
+  <div class="call-foot"><i data-i="mute"></i><i data-i="screen"></i><i data-i="people"></i>　结束会议</div>
+ </div>
+ <div id="document" hidden>
+  <div class="doc-rail"><b>教研工作区</b><span>我的文档</span><span>备课记录</span><span>课堂投票试点</span><span>实验教学</span><span>项目归档</span></div>
+  <article><small>教学实践　／　秋季学期　／　现场记录</small>
+   <h1>课堂投票试点记录</h1><p>本轮试点覆盖两个班，重点观察学生同时登录、发起投票和查看结果三个环节。两位任课老师都已独立完成课堂投票。</p>
+   <h2>一、现场观察</h2><p>一班的投票过程顺利。二班有三位同学在登录时短暂掉线，座位均在教室后排。课后重新登录时，三台设备都能正常提交投票。</p>
+   <h2>二、复测安排</h2><p>周三安排全班同时登录，交换前后排的设备，记录座位、终端与掉线时间。必要时让前后排分批登录，保证授课进度。</p>
+   <h2>三、下一步计划</h2><p>先增加一个班，观察课堂参与率与网络情况。周五由任课老师整理一页操作指南，发给年级组。</p>
+  </article>
+ </div>
+</div>
+<main id="shell" aria-label="MeetingCopilot 离线交互演示">
+ <div class="app" id="app">
+  <header>
+   <div class="session">
+    <div class="logo"><svg class="brand" viewBox="0 0 26 26" aria-hidden="true"><path d="M3 15v-4m5 10V5m5 18V3m5 16V7m5 8v-4"/></svg><span>MeetingCopilot</span></div>
+    <i class="sep"></i><button id="sessions" aria-haspopup="true"><span class="session-name"></span><i data-i="down"></i></button><span class="demo">演示</span>
+   </div>
+   <div class="controls">
+    <div class="clock"><span class="signal" aria-hidden="true"></span><time id="timer"></time></div>
+    <button id="pause" class="icon"></button><button id="mic" class="icon"></button><i class="sep"></i>
+    <button id="focus" class="icon"></button>
+    <button id="glass" data-tip="面板透明度" aria-haspopup="true"><i class="half"></i><span class="opacity-value">55%</span></button>
+    <button id="settings" data-tip="设置　Ctrl ，" aria-haspopup="dialog"><i data-i="gear"></i><span>设置</span></button>
+    <button id="more" class="icon" data-tip="更多操作　Ctrl K" aria-haspopup="true"><i data-i="more"></i></button>
+   </div>
+  </header>
+  <div class="panels">
+   <aside>
+    <div class="head"><h2><i data-i="transcript"></i>实时转写</h2><div class="mobile"><button id="mobileAnswer">看提词<i data-i="forward"></i></button></div><button id="allTrans" class="icon" data-tip="双语转写" aria-pressed="false"><i data-i="languages"></i></button></div>
+    <div id="lines" class="scroll" role="list" aria-label="发言记录"></div>
+    <div class="bottom"><button id="health" class="progress" data-tip="音频与诊断"><i data-i="wave"></i><span id="state">正在聆听</span></button><button id="next" data-tip="播放下一句示例　N">下一句<i data-i="skip"></i></button></div>
+   </aside>
+   <section class="right">
+    <div class="head">
+     <h2><i data-i="spark"></i>回答建议</h2>
+     <button id="back" class="focus-btn"><i data-i="panel"></i>显示转写</button>
+     <div class="mode" role="group" aria-label="回答长度"><button id="short">简短</button><button id="normal">标准</button></div>
+    </div>
+    <section id="reading" class="scroll" aria-live="polite" aria-label="提词内容">
+     <div class="prompt"><i data-i="reply"></i><span id="prompt"></span></div>
+     <div id="answer"></div>
+     <button id="reference" hidden></button>
+     <div class="tools">
+      <button id="copy" data-tip="复制回答"><i data-i="copy"></i></button>
+      <button id="retry" data-tip="换个说法　R"><i data-i="retry"></i></button>
+      <button id="english" data-tip="切换为英文回答">EN</button><i class="sep"></i>
+      <button id="font" data-tip="提词字号" aria-haspopup="true">Aa</button>
+      <button id="hud" data-tip="查看模拟延迟" hidden></button>
+     </div>
+    </section>
+    <form class="entry">
+     <button id="add" type="button" data-tip="快捷提问" aria-haspopup="true"><i data-i="plus"></i></button>
+     <button id="shot" type="button" data-tip="截图提问（示例）"><i data-i="shot"></i></button>
+     <input id="question" aria-label="追问" placeholder="追问这场会议…" maxlength="100" autocomplete="off">
+     <button id="send" type="submit" data-tip="发送　Enter" disabled><i data-i="send"></i></button>
+    </form>
+   </section>
+  </div>
+ </div>
+ <div class="pop scroll" id="menu" hidden></div>
+ <div id="shade" hidden>
+  <section id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+   <div class="drawer-head"><h2 id="drawerTitle"></h2><span class="demo">演示</span><button class="icon" id="dismiss" aria-label="关闭"><i data-i="close"></i></button></div>
+   <nav id="tabs" aria-label="设置分类"></nav>
+   <div id="sheet" class="scroll"></div>
+   <footer id="actions"></footer>
+  </section>
+ </div>
+ <div id="tip" class="tip" role="tooltip" hidden></div>
+ <div id="toast" class="toast" role="status" hidden></div>
+</main>
+<div id="dock" aria-label="桌面效果预览"></div>
+<button id="restore" hidden><i data-i="wave"></i>显示 MeetingCopilot<kbd>H</kbd></button>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const paths={
+ gear:'M10 2h4l.6 2.45 1.86 1.08 2.4-.72 2 3.46-1.8 1.8v3.86l1.8 1.8-2 3.46-2.4-.72-1.86 1.08L14 22h-4l-.6-2.45-1.86-1.08-2.4.72-2-3.46 1.8-1.8v-3.86l-1.8-1.8 2-3.46 2.4.72L9.4 4.45ZM8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 0 0-7 0',
+ close:'M6 6l12 12M6 18 18 6',file:'M5 3h9l5 5v13H5ZM13 3v6h6M9 13h6m-6 4h4',
+ shot:'M3 9V5h5m8 0h5v4M3 15v4h5m8 0h5v-4M8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 0 0-7 0',
+ screen:'M3 4h18v13H3ZM8 21h8m-4 0v-4',people:'M5 8a3 3 0 1 0 6 0 3 3 0 0 0-6 0M2 19a6 6 0 0 1 12 0M15 5a3 3 0 0 1 0 6m1 3q5 0 5 5',
+ keys:'M3 5h18q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V6q0-1 1-1ZM6 9h.4M10 9h.4M14 9h.4M18 9h.4M6 12h.4M10 12h.4M14 12h.4M18 12h.4M8 15h8',
+ book:'M4 4v16M8 4v16M13 5l5 15M12 5l4-1 5 15-4 1Z',landscape:'M3 4h18v16H3ZM3 17l6-7 6 7m-2-2 3-4 5 6M15 8h.1',
+ hide:'M5 12h14',bolt:'M14 2 4 14h7l-1 8 10-13h-7Z',edit:'m15 5 4 4M3 21l5-1L21 7l-4-4L4 16Z',
+ trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 5v6m4-6v6',
+ down:'m6 9 6 6 6-6', forward:'m9 6 6 6-6 6', pause:'M8 5v14M16 5v14', play:'M6 4v16l13-8Z',
+ mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
+ mute:'M9 5a3 3 0 0 1 6 0v6M9 9v3a3 3 0 0 0 4.9 2.3M5 10v2a7 7 0 0 0 11.8 5.1M19 13v-3M12 19v3M3 3l18 18',
+ focus:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5', panel:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Zm4 0v16',
+ more:'M5 12h.05M12 12h.05M19 12h.05', transcript:'M3 6h18M3 12h13M3 18h8',
+ wave:'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4', skip:'M5 5v14l10-7Zm14 0v14',
+ spark:'M10 3c1.1 6.2 2.7 7.9 9 9-6.3 1.1-7.9 2.8-9 9-1.1-6.2-2.7-7.9-9-9 6.3-1.1 7.9-2.8 9-9ZM19 2v5m-2.5-2.5h5',
+ copy:'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2Zm5-4V3H5q-2 0-2 2v10h1',
+ retry:'M3 10a9 9 0 0 1 15.4-4.4L21 8m0-5v5h-5m5 6a9 9 0 0 1-15.4 4.4L3 16m0 5v-5h5',
+ languages:'M2 5h12M8 2v3m4 0c-.7 5-5.8 10-9 11M5 9l5 5m2 7 5-13 5 13m-8-4h6',
+ plus:'M5 12h14m-7-7v14', send:'M12 20V4m-7 7 7-7 7 7',
+ reply:'M20 4v8a4 4 0 0 1-4 4H4m5-5-5 5 5 5', check:'m4 12 5 5L20 6',
+ sun:'M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
+ moon:'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z',
+ save:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4', type:'M3 7V4h12v3M9 4v16M6 20h6m2-9h8m-4 0v9',
+ clock:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM12 7v5l4 2'
+};
+function icon(name){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[name]+'" stroke-width="'+(name==='more'?3.6:name==='pause'?3:1.7)+'"/></svg>'}
+document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
+$('.signal').innerHTML=[5,10,6,16,8,20,14,8,11,19,10,16,8,6,11,5].map((v,i)=>'<i style="--h:'+v+'px;--d:-'+(i%7)*.37+'s"></i>').join('');
+// Layered ridgelines and a reflection give the opacity preview a fixed reference.
+function drawLandscape(){
+ let seed=158;
+ const rng=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ function ridge(points,rough){
+  const a=[points[0]];
+  function split(x,y,k){
+   if(k===0){a.push(y);return}
+   const m=(x+y)*.5+(rng()-.5)*rough*1.82**(k-6);
+   split(x,m,k-1);split(m,y,k-1)
+  }
+  points.slice(1).forEach((y,i)=>split(points[i],y,6));
+  return a.map((y,i)=>[+(1600*i/(a.length-1)).toFixed(1),+y.toFixed(1)])
+ }
+ function mountain(heights,fill,rough,trees=0,base=643){
+  const points=ridge(heights,rough);
+  let path='M0 '+base+'L'+points.map(p=>p.join(' ')).join(' ')+'V'+base+'Z';
+  if(trees)for(const [x,y] of points){
+   const h=Math.round((.1+rng()**2)*trees*(base-y)/250);
+   if(h<1)continue;
+   const w=Math.max(1,Math.round(h*.16));
+   path+='M'+x+' '+(y-h).toFixed(1)+'l-'+w+' '+(h+6)+'h'+2*w+'Z'
+  }
+  return '<path fill="'+fill+'" d="'+path+'"/>'
+ }
+ $('#mountains').innerHTML=[
+  mountain([362,265,350,267,346,285,309,415,330,401,373,437,450,410,365,328,366],'#778b976e',72),
+  mountain([258,334,282,392,345,395,422,344,432,491,425,463,495,441,479,336,289],'#596f7cb8',52),
+  mountain([408,351,403,461,423,470,505,490,519,563,515,483,505,463,427,451,407],'#4c6870',32,5),
+  mountain([302,357,354,446,482,494,543,559,583,606,597,583,563,550,511,461,446],'#33535b',36,15),
+  mountain([419,413,464,501,529,541,600,614,631,639,635,627,601,579,552,510,455],'#203e46',18,27),
+  mountain([397,456,472,563,560,599,635,643,643,643,643,638,618,589,560,509,488],'#16343b',10,52)
+ ].join('');
+ let glints='';
+ for(let i=0;i<490;i++){
+  const x=Math.round(rng()*1600), y=645+Math.round(rng()**2*350);
+  glints+='<path d="M'+x+' '+y+'h'+Math.ceil(6+rng()*95)+'" stroke="'+(rng()>.48?'#fce0bb':'#122e41')+'" stroke-opacity="'+(.04+rng()*.19).toFixed(2)+'"/>'
+ }
+ $('#ripples').innerHTML=glints;
+ $('#bank').innerHTML=mountain([663,761,789,871,915,975,1023,1090,1135,1088,1068,1015,966,910,893,856,704],'#143239',26,64,1030)+
+  mountain([703,815,914,933,1011,1038,1076,1080,1115,1119,1119,1050,1048,1017,960,920,863],'url(#pineShade)',18,147,1080)
+}
+drawLandscape();
+const sessions=[
+ {title:'课堂投票试点复盘',time:746,items:[
+ ['对方','11:23','这周两间教室都试过了吗？','Did both classrooms try it this week?','两间教室都试过了。','老师打开浏览器就能发起投票。二班有三位同学登录时掉线，其他人都顺利投完了。','两个班都完成了第一次投票。','Both classrooms tried it.','Teachers started a poll from their browser. Three students in the second class lost their connection while signing in.'],
+ ['我','11:36','都试过了。老师说打开浏览器就能投票，比上周顺手多了。','Yes. Teachers liked being able to start a poll in the browser.','老师已经能独立发起投票了。','现在只要打开浏览器，不用提前在讲台电脑上装软件。','老师只用浏览器就能操作。','Teachers can run polls independently.','They only need a browser, with nothing to install on the classroom computer.'],
+ ['对方','11:47','学生那边呢？还有人掉线吗？','How about the students? Did anyone lose their connection?','二班有三位同学掉线。','他们都坐在后排，而且是在一起登录的时候掉的。我想先复现一下，再判断是网络还是系统的问题。','目前只在二班后排遇到掉线。','Three students lost their connection.','All three were sitting at the back and signing in together. I want to reproduce the issue before ruling out the network or our system.'],
+ ['我','11:53','二班有三位同学掉线，都坐在后排，当时大家正好在一起登录。','Three students at the back of the second class dropped out when everyone signed in together.','我想先查一下后排的网络。','周三我会把前后排的设备对调，再让全班同时登录。这样就能判断问题是不是跟座位有关。','下一步我会对比前后排的连接。','I’ll check the network at the back first.','On Wednesday I’ll swap devices between the front and back rows before a simultaneous sign-in.'],
+ ['对方','12:20','那下周能直接推广到整个年级吗？','Can we roll this out to the whole grade next week?','我建议先*加一个班*。','周三我会让全班再一起登录一次，看看后排还掉不掉线。没问题的话，周五就把操作指南发给年级组。','我想再试一个班，然后决定要不要推广。','I’d start with *one more class*.','On Wednesday I’ll run another full-class test and watch for dropouts in the back row. If it goes well, I’ll send the guide to the grade team on Friday.'],
+ ['对方','12:39','如果周三还是掉线，有没有备用方案？','What if students still lose their connection on Wednesday?','我会先*分批登录*，让课照常上。','我把掉线的位置和时间记下来，课后再请网管一起排查。全年级推广先等一等。','我先让前后排错开登录。','I’ll *stagger sign-ins* so the lesson can continue.','I’ll log when and where students disconnect and investigate with our network team before expanding the rollout.'],
+ ['对方','12:58','那谁来跟年级组沟通？','Who will update the grade team?','我来*跟年级组沟通*。','周三测试结束后，我先把结果发到群里。周五再同步操作说明和下一步的安排。','我负责同步测试结果和操作说明。','I’ll *update the grade team*.','I’ll post the results after Wednesday’s test and share the guide and next steps on Friday.']
+ ],summary:['两间教室都完成了试点。','老师能直接在浏览器里发起投票，二班后排有三位同学掉线。','Both classrooms completed the pilot.','Teachers can run polls in the browser. Three students at the back of the second classroom disconnected.'],action:['周三复测，周五同步结果。','我负责满员登录测试，重点看后排连接。通过后再把使用说明发给年级组。','Retest on Wednesday and share results on Friday.','I’ll check simultaneous sign-ins at the back of the room and send the instructions if the test passes.']},
+ {title:'实验课备课讨论',time:521,items:[
+ ['对方','07:12','第一次上机，学生能跟得上吗？','Can students keep up in their first lab?','第一节我只讲*一个操作*。','学生只要能访问自己部署的网页，就算完成目标。','我会把首节课的目标定小一点。','I’ll teach *one task* in the first lab.','The goal is simply to open a page that they deployed.'],
+ ['我','07:30','我想从一个能在浏览器里看到结果的小实验开始。','I want to start with a lab where they can see the result in a browser.','我会先演示一个网页。','同学们改掉标题，重新部署，刷新浏览器就能看到自己的改动。','大家先给自己的网页改个名字。','I’ll start by showing a web page.','They can change the title, redeploy and refresh to see their own work.'],
+ ['对方','07:49','两个人一组的话，怎么分工？','How should the pairs divide the work?','两人*轮流操作*。','一个人部署，另一个人检查访问结果。第二轮交换角色。','部署和验证两个角色轮着来。','They’ll *take turns*.','One deploys while the other checks the result, then they switch.'],
+ ['我','08:01','第一轮做部署，第二轮让两个人换一下。','We’ll switch roles after the first deployment.','两轮都要交验证结果。','我会让每个人都解释一次自己做的改动。','每个人都要独立完成一次验证。','Both rounds need verification.','Each student should be able to explain their change.'],
+ ['对方','08:33','最后怎么知道他们真的学会了？','How will we know they understood?','我会留一个*现场小挑战*。','让大家合上讲义，独立修改网页标题并重新部署。能打开新页面、讲清楚改了什么，就算通过。','我会让每个人独立部署一次。','I’ll finish with a *live challenge*.','Students will change the title and deploy without their notes. They pass if they can show the page and explain the change.'],
+ ['对方','08:55','要是有人做得特别快呢？','What if someone finishes early?','我会给他们一道*选做题*。','让他们跟同桌交换网页，试着定位一次访问故障。','我准备了一道拓展题。','I’ve got a *bonus task* ready.','They can swap pages with a partner and diagnose a connection issue.']
+ ],summary:['实验从部署网页开始。','学生两人一组，轮流操作和验证，最后各自完成挑战。','The lab starts with a web deployment.','Students alternate between deploying and verifying, then complete an individual challenge.'],action:['课前准备好示例网页。','我会确认浏览器能访问实验环境，再发给各组任务单。','Prepare the sample page before class.','I’ll check browser access to the lab and hand out instructions.']}
+];
+const shell=$('#shell'), app=$('#app'), lines=$('#lines'), menu=$('#menu'), question=$('#question'), tip=$('#tip'), toast=$('#toast');
+let session=0, current=4, visible=5, elapsed=sessions[0].time, running=true, mic=true, focused=false, brief=false, english=false, rewrite=false, scale=1, bilingual=false, extra='';
+let translations=new Set(), opener=null, tipTimer, toastTimer;
+const data=()=>sessions[session], sentence=()=>data().items[current], isNarrow=()=>shell.clientWidth<=585;
+function name(el,label){el.dataset.tip=label;el.setAttribute('aria-label',label.split('　')[0])}
+function pressed(el,value){el.setAttribute('aria-pressed',String(value))}
+document.querySelectorAll('[data-tip]').forEach(b=>name(b,b.dataset.tip));
+function notice(text){clearTimeout(toastTimer);toast.textContent=text;toast.hidden=false;toastTimer=setTimeout(()=>toast.hidden=true,1800)}
+const root=document.documentElement, shade=$('#shade'), sheet=$('#sheet'), dock=$('#dock');
+const prefs={opacity:55,scene:'lake',frost:true,continuous:true,vision:false,hud:false,quiet:true,
+ device:'系统默认',asr:'FunASR · 本地',llm:'DeepSeek Flash',imageModel:'MiMo V2.5'};
+const scenes=[['lake','landscape','桌面'],['conference','screen','会议'],['document','file','文档']];
+const files=[['试点记录.pdf','复测安排.md','操作指南.docx'],['实验任务单.pdf','实验环境.md','评分标准.docx']];
+const sourceNames=()=>[...files[data().topic??session],'个人简历.pdf','岗位说明.docx'];
+const refs=()=>data().refs??=[];
+let activePage='',previous=null,returnTo=null,undo=null,serial=0;
+function backgroundOptions(){
+ return '<div class="picks" role="group" aria-label="预览背景">'+scenes.map(([id,glyph,label])=>
+  '<button data-scene="'+id+'">'+icon(glyph)+label+'</button>').join('')+'</div>'
+}
+function slider(id){
+ return '<input type="range" id="'+id+'" min="15" max="100" step="5" aria-label="面板透明度" value="'+prefs.opacity+'">'
+}
+function opacityRow(id){
+ return '<div class="op-header"><label for="'+id+'">面板透明度</label><output class="opacity-value" for="'+id+'"></output></div>'+slider(id)+
+ '<div class="op-stops">'+[[15,'通透'],[55,'默认'],[80,'清晰'],[100,'实色']].map(([v,label])=>'<button data-opacity="'+v+'">'+label+'</button>').join('')+'</div>'+
+ toggle('frost','背景磨砂',prefs.frost)
+}
+function refreshGlass(){
+ const {opacity,scene,frost}=prefs;
+ root.style.setProperty('--alpha',String(opacity/100));root.style.setProperty('--blur',frost?'18px':'0px');
+ root.classList.toggle('solid',opacity===100);
+ root.classList.toggle('clear',opacity<50||!frost||(scene==='document'&&!root.classList.contains('light')));
+ for(const [id] of scenes)$('#'+id).hidden=scene!==id;
+ document.querySelectorAll('.opacity-value').forEach(el=>el.textContent=opacity+'%');
+ document.querySelectorAll('input[type=range]').forEach(el=>{
+  el.value=String(opacity);el.style.setProperty('--fill',(opacity-15)/85*100+'%');el.setAttribute('aria-valuetext',opacity+'%')
+ });
+ document.querySelectorAll('[data-opacity]').forEach(el=>pressed(el,+el.dataset.opacity===opacity));
+ document.querySelectorAll('[data-scene]').forEach(el=>pressed(el,el.dataset.scene===scene));
+ document.querySelectorAll('[data-toggle="frost"]').forEach(el=>el.setAttribute('aria-checked',String(frost)));
+ name($('#glass'),'面板透明度 '+opacity+'%')
+}
+function setUpPreview(){
+ dock.innerHTML=backgroundOptions()+'<i class="sep"></i><div class="range"><label for="deskRange">面板透明度</label>'+slider('deskRange')+'<output class="opacity-value" for="deskRange"></output></div>';
+ for(const panel of [dock,menu,sheet]){
+  panel.addEventListener('input',e=>{
+   if(e.target.type!=='range')return;
+   prefs.opacity=Number(e.target.value);refreshGlass()
+  });
+  panel.addEventListener('click',e=>{
+   const btn=e.target.closest('button');
+   if(!btn)return;
+   if(btn.dataset.opacity)prefs.opacity=Number(btn.dataset.opacity);
+   else if(btn.dataset.scene)prefs.scene=btn.dataset.scene;
+   else if(btn.dataset.toggle==='frost')prefs.frost=!prefs.frost;
+   else return;
+   refreshGlass()
+  })
+ }
+ refreshGlass()
+}
+function glassMenu(){
+ const btn=$('#glass'),same=opener===btn;closeMenu(false);if(same)return;
+ opener=btn;btn.setAttribute('aria-expanded','true');menu.classList.add('preview');
+ menu.innerHTML=opacityRow('quickRange')+backgroundOptions();menu.hidden=false;
+ refreshGlass();locate(menu,btn);$('#quickRange').focus({preventScroll:true})
+}
+function pref(label,control,hint=''){
+ return '<div class="pref"><span>'+label+(hint?'<small>'+hint+'</small>':'')+'</span>'+control+'</div>'
+}
+function toggle(key,label,on,hint=''){
+ return pref(label,'<button role="switch" class="toggle" data-toggle="'+key+'" aria-label="'+label+'" aria-checked="'+on+'"></button>',hint)
+}
+function selectPref(key,label,items){
+ return pref(label,'<select aria-label="'+label+'" data-pref="'+key+'">'+items.map(s=>'<option '+(prefs[key]===s?'selected':'')+'>'+s+'</option>').join('')+'</select>')
+}
+function segment(key,items,value){
+ return '<div class="seg">'+items.map(([v,t])=>'<button data-key="'+key+'" data-value="'+v+'" aria-pressed="'+(value===v)+'">'+t+'</button>').join('')+'</div>'
+}
+function shortcut(key,label){return pref(label,'<kbd>'+key+'</kbd>')}
+function level(on,n){
+ return '<div class="level" aria-hidden="true">'+Array.from({length:30},(_,i)=>'<i class="'+(on&&i<n?'lit':'')+'" style="animation-delay:-'+(i%5)*.24+'s"></i>').join('')+'</div>'
+}
+const tabs={appearance:'外观',audio:'音频',model:'模型',sources:'资料库',other:'其他'};
+const getTheme=()=>root.classList.contains('light')?'light':'dark';
+function pageBody(page){
+ switch(page){
+  case 'appearance':
+   return '<h3>主题</h3><div class="choice-grid">'+[['dark','深色'],['light','浅色']].map(([v,t])=>
+    '<button data-key="theme" data-value="'+v+'" aria-pressed="'+(getTheme()===v)+'"><span class="swatch '+(v==='light'?'day':'')+'"><b></b></span>'+t+'</button>').join('')+
+    '</div><hr style="margin:16px 0 12px">'+opacityRow('settingsRange')+
+    pref('提词字号',segment('font',[[.87,'小'],[1,'标准'],[1.22,'大']],scale))+
+    '<hr><h3>预览背景</h3>'+backgroundOptions();
+  case 'audio':
+   return '<h3>输入设备</h3>'+toggle('meeting','会议声音',running,'系统回放')+level(running,21)+
+    toggle('mic','我的麦克风',mic)+level(mic,13)+selectPref('device','输入设备',['系统默认','耳机麦克风','内置麦克风'])+
+    '<h3>实时转写</h3>'+selectPref('asr','语音识别',['FunASR · 本地','Whisper · 本地','百炼 · 云端流式','MiMo · 云端分段'])+
+    toggle('bilingual','双语转写',bilingual)+
+    '<h3>输入诊断 · 模拟</h3>'+pref('会议音频',running?'正在接收 · 16 kHz':'已暂停')+pref('麦克风',mic?'正在接收 · 16 kHz':'已关闭');
+  case 'model':
+   return '<h3>回答偏好</h3>'+toggle('continuous','持续回答',prefs.continuous,'对方提出新问题时自动更新提词')+
+    pref('回答长度',segment('brief',[[true,'简短'],[false,'标准']],brief))+
+    pref('回答语言',segment('english',[[false,'中文'],[true,'English']],english))+
+    '<h3>模型选择</h3>'+selectPref('llm','文本模型',['DeepSeek Flash','MiMo V2.5 Pro','Qwen Plus'])+
+    toggle('vision','多模态回答',prefs.vision,'在输入框旁显示截图提问')+
+    (prefs.vision?selectPref('imageModel','视觉模型',['MiMo V2.5','Gemini Flash','Qwen VL']):'')+
+    '<p class="footnote">使用预设回答，不需要密钥，也不会连接模型。</p>';
+  case 'sources':
+   return '<h3>本次会议的参考资料</h3><p class="footnote">勾选示例资料，提词下方会标出本次选择。</p>'+
+    sourceNames().map((file,i)=>(i===3?'<h3>面试资料</h3>':'')+
+     '<label class="pref docname">'+icon('file')+'<span style="flex:1">'+file+'</span><input type="checkbox" data-doc="'+i+'" '+(refs().includes(i)?'checked':'')+'></label>').join('')+
+    '<hr><p class="footnote">仅使用示例文件名，不读取本机文件。</p>';
+  case 'other':
+   return '<h3>隐形模式 · 界面预览</h3>'+toggle('quiet','收起悬停说明',prefs.quiet,'仅预览提示行为。网页不能阻止录屏或共享。')+
+    toggle('hud','显示延迟 HUD',prefs.hud,'在提词下方显示模拟耗时')+
+    '<h3>演示快捷键</h3>'+[['Ctrl ＋ ，','设置'],['Ctrl ＋ K','更多操作'],['F','专注提词'],['H','隐藏或呼出'],['空格','暂停或继续'],['M','麦克风'],['N','下一句'],['T','双语转写'],['R','换个说法'],['/','追问'],['Esc','关闭面板']].map(([k,t])=>shortcut(k,t)).join('');
+  case 'shot':
+   return '<div class="shot-preview">'+(data().topic===1?
+   '<b>实验课任务单</b><hr><p>第一轮　部署网页，检查访问</p><p>第二轮　交换角色，独立修改</p>':
+   '<b>课堂投票试点复盘</b>'+$('.slide .plot').outerHTML)+'</div><p class="footnote">模拟截图提问，仅解读上方样例。不会截取你的屏幕。</p>';
+  case 'rename':return '<h3>会议名称</h3><input id="rename" maxlength="32" aria-label="会议名称" autocomplete="off">';
+  case 'new':return '<h3>会议名称</h3><input id="rename" maxlength="32" aria-label="会议名称" autocomplete="off"><h3>载入示例对话</h3>'+selectPref('template','模板',templates.map(s=>s.title));
+ }
+}
+function renderSheet(page,reset=true){
+ const settings=!!tabs[page],pos=sheet.scrollTop;
+ activePage=page;
+ const title=settings?'设置':({shot:'截图提问',rename:'重命名会议',new:'新建会议'})[page];
+ $('#drawerTitle').innerHTML=icon(settings?'gear':page==='shot'?'shot':'edit')+title;
+ $('#tabs').innerHTML=settings?Object.entries(tabs).map(([id,t])=>'<button data-tab="'+id+'" aria-current="'+(id===page)+'">'+t+'</button>').join(''):'';
+ sheet.innerHTML=pageBody(page);
+ if($('#rename'))$('#rename').value=page==='new'?'新会议 '+(serial+1):data().title;
+ $('#actions').innerHTML='<span>仅本页生效</span><button id="cancel">取消</button><button id="apply" class="primary">'+(page==='shot'?'解读示例':page==='new'?'创建':'保存')+'</button>';
+ $('#cancel').onclick=()=>closeSheet(false);$('#apply').onclick=()=>closeSheet(true);
+ refreshGlass();sheet.scrollTop=reset?0:pos;
+}
+function openSheet(page='appearance'){
+ closeMenu(false);hideTip();toast.hidden=true;
+ previous={prefs:{...prefs},running,mic,bilingual,translations:new Set(translations),english,brief,scale,theme:getTheme(),refs:[...refs()]};
+ returnTo=document.activeElement;
+ app.inert=dock.inert=true;shade.hidden=false;
+ renderSheet(page);
+ if($('#rename'))$('#rename').select();else ($('#tabs [aria-current=true]')||$('#dismiss')).focus({preventScroll:true})
+}
+function closeSheet(save){
+ if(shade.hidden)return;
+ const text=$('#rename')?.value.trim(),page=activePage;
+ if(save&&$('#rename')&&!text){$('#rename').focus();notice('请输入会议名称');return}
+ if(!save){
+  Object.assign(prefs,previous.prefs);
+  ({running,mic,bilingual,translations,english,brief}=previous);
+  root.classList.toggle('light',previous.theme==='light');changeScale(previous.scale);data().refs=previous.refs
+ }
+ activePage='';shade.hidden=true;app.inert=dock.inert=false;
+ sheet.replaceChildren();$('#tabs').replaceChildren();$('#actions').replaceChildren();
+ if(save&&page==='rename')data().title=text;
+ if(save&&page==='new'){
+  const topic=prefs.template==='实验课备课讨论'?1:0;
+  sessions.push({...templates[topic],title:text,refs:[],topic});serial++;switchSession(sessions.length-1)
+ }
+ if(save&&page==='shot'){extra='解读示例截图';brief=false;focused=focused||isNarrow()}
+ refreshGlass();controls();transcript();answer();
+ if(returnTo?.isConnected&&!returnTo.closest('[hidden]'))returnTo.focus({preventScroll:true});else $('#settings').focus({preventScroll:true});
+ previous=returnTo=null
+}
+$('#tabs').onclick=e=>{
+ const btn=e.target.closest('[data-tab]');if(!btn)return;
+ renderSheet(btn.dataset.tab);$('#tabs [aria-current=true]').focus({preventScroll:true})
+};
+sheet.onchange=e=>{
+ const {pref,doc}=e.target.dataset;
+ if(pref)prefs[pref]=e.target.value;
+ if(doc!==undefined){
+  const id=Number(doc);data().refs=e.target.checked?[...refs(),id]:refs().filter(i=>i!==id);refreshReference()
+ }
+};
+sheet.onclick=e=>{
+ const button=e.target.closest('button');if(!button)return;
+ const {key,value,toggle:flag}=button.dataset;
+ if(flag&&flag!=='frost'){
+  if(flag==='mic')mic=!mic;
+  else if(flag==='meeting')running=!running;
+  else if(flag==='bilingual')translateAll();
+  else prefs[flag]=!prefs[flag];
+  controls();renderSheet(activePage,false);sheet.querySelector('[data-toggle="'+flag+'"]').focus({preventScroll:true})
+ }
+ if(key){
+  if(key==='theme')root.classList.toggle('light',value==='light');
+  if(key==='font')changeScale(Number(value));
+  if(key==='english')english=value==='true';
+  if(key==='brief')brief=value==='true';
+  sheet.querySelectorAll('[data-key="'+key+'"]').forEach(el=>pressed(el,el===button));
+  refreshGlass();answer()
+ }
+};
+$('#dismiss').onclick=()=>closeSheet(false);
+shade.onclick=e=>{if(e.target===shade)closeSheet(false)};
+function refreshReference(){
+ const showingShot=extra==='解读示例截图',btn=$('#reference');
+ btn.hidden=!showingShot&&!refs().length;
+ if(!btn.hidden)btn.innerHTML=icon(showingShot?'shot':'book')+(showingShot?'示例截图':sourceNames()[refs()[0]]+(refs().length>1?' 等 '+refs().length+' 份资料':''))+icon('forward');
+ btn.onclick=()=>openSheet(showingShot?'shot':'sources');
+ $('#add').classList.toggle('active',refs().length>0)
+}
+function setHidden(hidden){
+ closeMenu(false);shell.hidden=dock.hidden=hidden;$('#restore').hidden=!hidden;
+ if(hidden)$('#restore').focus({preventScroll:true});else{reveal();$('#more').focus({preventScroll:true})}
+}
+$('#restore').onclick=()=>setHidden(false);
+$('#settings').onclick=()=>openSheet();$('#glass').onclick=glassMenu;
+$('#health').onclick=()=>openSheet('audio');$('#shot').onclick=()=>openSheet('shot');$('#hud').onclick=()=>openSheet('other');
+const templates=sessions.map((s,topic)=>({...s,topic}));
+sessions.forEach((s,topic)=>s.topic=topic);
+prefs.template=templates[0].title;
+setUpPreview();
+
+function locate(box,anchor,align='right'){
+ const area=shell.getBoundingClientRect(), r=anchor.getBoundingClientRect();
+ const x=align==='middle'?r.left+(r.width-box.offsetWidth)/2:align==='left'?r.left:r.right-box.offsetWidth;
+ box.style.left=Math.max(7,Math.min(area.width-box.offsetWidth-7,x-area.left))+'px';
+ const y=r.bottom+7+box.offsetHeight<area.bottom-7?r.bottom-area.top+7:r.top-area.top-box.offsetHeight-7;
+ box.style.top=Math.max(7,Math.min(area.height-box.offsetHeight-7,y))+'px';
+}
+function hideTip(){clearTimeout(tipTimer);tip.hidden=true}
+function showTip(el){
+ hideTip();if(prefs.quiet||!el||!el.dataset.tip||!menu.hidden||!shade.hidden)return;
+ tipTimer=setTimeout(()=>{if(!el.isConnected)return;tip.textContent=el.dataset.tip;tip.hidden=false;locate(tip,el,'middle')},510)
+}
+shell.addEventListener('pointerover',e=>{if(e.pointerType==='mouse')showTip(e.target.closest('button'))});
+shell.addEventListener('pointerout',hideTip);
+shell.addEventListener('focusin',e=>{if(e.target.matches(':focus-visible'))showTip(e.target.closest('button'))});
+shell.addEventListener('click',hideTip);
+shell.addEventListener('focusout',hideTip);
+shell.addEventListener('scroll',hideTip,true);
+window.addEventListener('blur',hideTip);
+shell.addEventListener('pointerdown',e=>{hideTip();if(!menu.hidden&&!menu.contains(e.target)&&!opener?.contains(e.target))closeMenu(false)});
+function clock(){
+ $('#timer').textContent=[Math.floor(elapsed/60),elapsed%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+setInterval(()=>{if(running){elapsed++;clock()}},1000);
+function controls(){
+ $('.session-name').textContent=data().title;
+ $('#shot').hidden=!prefs.vision;$('#hud').hidden=!prefs.hud;
+ $('#hud').textContent=running?'0.68 s · 模拟':'已暂停';
+ name($('#add'),refs().length?'快捷提问 · 已选 '+refs().length+' 份资料':'快捷提问与资料库');
+ app.classList.toggle('paused',!running);app.classList.toggle('focus',focused);
+ $('#pause').innerHTML=icon(running?'pause':'play');name($('#pause'),(running?'暂停演示':'继续演示')+'　空格');
+ $('#mic').innerHTML=icon(mic?'mic':'mute');name($('#mic'),(mic?'关闭麦克风':'开启麦克风')+'（模拟）　M');pressed($('#mic'),mic);
+ $('#focus').innerHTML=icon(focused?'panel':'focus');name($('#focus'),(focused?'显示转写':'专注提词')+'　F');pressed($('#focus'),focused);
+ $('#state').textContent=running?'正在聆听':'已暂停';clock();
+ $('#next').disabled=!running;name($('#next'),(visible===data().items.length?'重新演示':'播放下一句示例')+'　N');$('#next').innerHTML=visible===data().items.length?'重新演示'+icon('retry'):'下一句'+icon('skip');
+ pressed($('#allTrans'),bilingual);name($('#allTrans'),bilingual?'关闭双语转写':'双语转写');
+}
+function transcript(scroll=true){
+ const old=lines.scrollTop;
+ lines.replaceChildren();
+ data().items.slice(0,visible).forEach(([person,time,zh,en],i)=>{
+  const line=document.createElement('div'), selected=i===current;
+  const translated=bilingual?!translations.has(i):translations.has(i);
+  line.className='line'+(selected?' selected':'');line.tabIndex=0;line.setAttribute('role','listitem');
+  line.setAttribute('aria-current',String(selected));
+  line.innerHTML='<div class="spk"><span>'+person+'</span><time>'+time+'</time><div class="inline"><button class="translate" aria-pressed="'+translated+'">'+icon('languages')+'</button><button class="ask">'+icon('spark')+'提词</button></div></div><p>'+zh+'</p>'+(translated?'<p class="trans" lang="en">'+en+'</p>':'');
+  const tr=line.querySelector('.translate');name(tr,translated?'收起译文':'翻译这句话');
+  tr.onclick=e=>{e.stopPropagation();if(translations.has(i))translations.delete(i);else translations.add(i);transcript(false);const row=lines.children[i];row.scrollIntoView({block:'nearest'});if(!e.detail)row.querySelector('.translate').focus()};
+  line.onclick=e=>{if(!window.getSelection().isCollapsed&&!e.target.closest('button'))return;choose(i);if(!e.detail&&!focused)lines.children[i].focus()};
+  line.onkeydown=e=>{if(e.target===line&&(e.key==='Enter'||e.key===' ')){e.preventDefault();e.stopPropagation();line.click()}};
+  lines.append(line);
+ });
+ if(scroll)reveal();else lines.scrollTop=old
+}
+// Keep a complete first visible turn when following the latest line.
+function reveal(){
+ if(focused)return;
+ const row=lines.children[current];
+ if(!row)return;
+ if(current<visible-1){row.scrollIntoView({block:'nearest'});return}
+ lines.style.removeProperty('--rhythm');
+ lines.style.paddingBottom='0';
+ lines.scrollTop=lines.scrollHeight;
+ const top=lines.getBoundingClientRect().top;
+ const first=[...lines.children].findIndex(el=>el.getBoundingClientRect().top>=top-1);
+ if(first<=0)return;
+ const gap=lines.children[first].getBoundingClientRect().top-top;
+ const count=visible-first-1;
+ const rhythm=count>0?Math.min(12,gap/count):0;
+ lines.style.setProperty('--rhythm',rhythm+'px');
+ lines.style.paddingBottom=Math.max(0,gap-rhythm*count)+'px';
+ lines.scrollTop=lines.scrollHeight
+}
+function choose(i){current=i;rewrite=false;extra='';if(isNarrow())focused=true;controls();transcript();answer()}
+function content(){
+ const [,,,,a,b,alt,lead,detail]=sentence();
+ if(extra==='解读示例截图'){
+  const lab=data().topic===1;
+  if(english)return lab?['Each student gets a turn.','One deploys and the other checks the page. Then they swap roles.']:['Participation reached *96%*.','That is a gain of 12 percentage points over last week.'];
+  return lab?['两轮实验，*交换角色*。','第一轮一人部署、另一人检查。第二轮交换角色，每个人都要独立完成一次修改。']:['本周课堂参与率达到 *96%*。','比上周提高了 12 个百分点。可以再结合后排的掉线记录，判断推广前还需要解决哪些问题。']
+ }
+ if(extra){
+   const key=/总结|概括|摘要|回顾|summary/i.test(extra)?'summary':/行动|安排|待办|下一步|计划|action/i.test(extra)?'action':null;
+   if(key){const v=data()[key];return [v[english?2:0],v[english?3:1]]}
+ }
+ if(english)return [lead,detail];
+ return [rewrite?alt:a,b]
+}
+function answer(){
+ const [a,b]=content();
+ const root=$('#answer');
+ root.replaceChildren();
+ const lead=document.createElement('p');lead.className='lead';
+ a.split('*').forEach((s,i)=>{if(i%2){const mark=document.createElement('mark');mark.textContent=s;lead.append(mark)}else lead.append(s)});
+ root.append(lead);
+ if(!brief){const p=document.createElement('p');p.textContent=b;root.append(p)}
+ $('#prompt').textContent=extra||sentence()[2];$('.prompt').classList.toggle('follow',!!extra);
+ $('#reading').scrollTop=0;root.classList.remove('swap');void root.offsetWidth;root.classList.add('swap');
+ pressed($('#short'),brief);pressed($('#normal'),!brief);
+ $('#english').textContent=english?'中':'EN';name($('#english'),english?'改用中文回答':'改用英文回答');
+ $('#english').setAttribute('aria-pressed',String(english));
+ $('#retry').disabled=english||!!extra;
+ refreshReference()
+}
+function toggleFocus(){hideTip();focused=!focused;controls();if(!focused)reveal()}
+function pause(){running=!running;controls()}
+function changeMic(){mic=!mic;controls();notice(mic?'麦克风已开启（模拟）':'麦克风已关闭（模拟）')}
+function switchSession(i){session=i;elapsed=data().time;visible=5;current=4;running=true;translations.clear();question.value='';$('#send').disabled=true;extra='';rewrite=false;controls();transcript();answer()}
+function next(){
+ if(!running)return;
+ if(visible===data().items.length){switchSession(session);return}
+ visible++;const t=data().items[visible-1][1].split(':').map(Number);elapsed=Math.max(elapsed,t[0]*60+t[1]);
+ if(prefs.continuous)choose(visible-1);
+ else{controls();transcript(false);lines.scrollTop=lines.scrollHeight;notice('新发言已到，点选后提词')}
+}
+function retry(){if(english||extra){notice('此示例仅提供一种说法');return}rewrite=!rewrite;answer()}
+function translateAll(){bilingual=!bilingual;translations.clear();controls();transcript()}
+function changeScale(v){scale=v;document.documentElement.style.setProperty('--size',String(scale));$('#reading').scrollTop=0}
+function theme(){root.classList.toggle('light');refreshGlass()}
+function exportTxt(){
+ const text=data().items.slice(0,visible).map(([who,t,line])=>t+'  '+who+'\n'+line).join('\n\n');
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+data().title+'\n\n'+text],{type:'text/plain;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download=data().title+'（演示）.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+function closeMenu(restore=true){menu.hidden=true;menu.classList.remove('preview');opener?.setAttribute('aria-expanded','false');if(restore)opener?.focus({preventScroll:true});opener=null;hideTip()}
+function popup(btn,title,items,side){
+ const same=opener===btn;closeMenu(false);if(same)return;
+ opener=btn;btn.setAttribute('aria-expanded','true');menu.replaceChildren();menu.hidden=false;
+ const titleEl=document.createElement('h2');titleEl.textContent=title;menu.append(titleEl);
+ for(const item of items){
+  if(!item){menu.append(document.createElement('hr'));continue}
+  const [glyph,label,run,key='',checked=false]=item,b=document.createElement('button');
+  b.className=checked?'checked':'';
+  b.innerHTML=icon(checked?'check':glyph);b.append(document.createTextNode(label));
+  const shortcut=document.createElement('kbd');shortcut.textContent=key;b.append(shortcut);
+  b.onclick=()=>{closeMenu();run()};menu.append(b)
+ }
+ locate(menu,btn,side);menu.querySelector('button').focus({preventScroll:true})
+}
+function more(){
+ const light=document.documentElement.classList.contains('light');
+ popup($('#more'),'常用操作',[
+  ['bolt','持续回答',()=>{prefs.continuous=!prefs.continuous;notice(prefs.continuous?'已开启持续回答':'点选发言后提词')},prefs.continuous?'开':'关',prefs.continuous],
+  [focused?'panel':'focus',focused?'显示转写':'专注提词',toggleFocus,'F'],
+  ['languages',bilingual?'关闭双语转写':'双语转写',translateAll,'T',bilingual],
+  [light?'moon':'sun',light?'切换到深色':'切换到浅色',theme],
+  ['hide','隐藏窗口',()=>setHidden(true),'H'],null,
+  ['book','会议资料库',()=>openSheet('sources')],
+  ['shot','截图提问',()=>openSheet('shot'),'示例'],
+  ['save','导出转写文本',exportTxt],null,
+  ['wave','音频与诊断',()=>openSheet('audio')],
+  ['keys','快捷键与延迟',()=>openSheet('other')],
+  ['gear','设置',()=>openSheet(),'Ctrl ，']
+ ])
+}
+function ask(q){
+ if(!q)return;
+ if(/简短|精简|一句|短点|缩短/.test(q)){brief=true;extra=''}
+ else if(/英文|英语|english/i.test(q)){english=true;extra=''}
+ else if(/展开|详细|多说/.test(q)){brief=false;extra=''}
+ else if(/总结|概括|摘要|回顾|summary|行动|安排|待办|下一步|计划|action/i.test(q)){extra=q;brief=false}
+ else {notice('离线演示可试试“总结会议”或“列出行动项”');question.select();return}
+ question.value='';$('#send').disabled=true;answer()
+}
+$('#sessions').onclick=()=>popup($('#sessions'),'会议',[
+ ...sessions.map((s,i)=>['clock',s.title,()=>switchSession(i),'',i===session]),null,
+ ['plus','新建示例会议',()=>openSheet('new')],['edit','重命名',()=>openSheet('rename')],
+ ['retry','重新演示',()=>switchSession(session)],['save','导出转写文本',exportTxt],
+ ...(sessions.length>1?[['trash','移除此会议',()=>{undo={i:session,entry:data()};sessions.splice(session,1);switchSession(0);notice('已移除，可在会议菜单撤销')}]]:[]),
+ ...(undo?[['reply','撤销移除',()=>{const {i,entry}=undo;undo=null;sessions.splice(i,0,entry);switchSession(i)}]]:[])
+],'left');
+$('#add').onclick=()=>popup($('#add'),'快捷提问',[['transcript','总结会议',()=>ask('总结会议')],['check','列出行动项',()=>ask('列出行动项')],['reply','回到当前发言',()=>{extra='';answer()}],null,
+ ['shot','截图提问',()=>openSheet('shot'),'示例'],['book','会议资料库',()=>openSheet('sources'),refs().length?refs().length+' 份':''],['spark','回答与模型',()=>openSheet('model')]],'left');
+$('#pause').onclick=pause;$('#mic').onclick=changeMic;
+$('#more').onclick=more;$('#focus').onclick=$('#back').onclick=$('#mobileAnswer').onclick=toggleFocus;
+$('#next').onclick=next;$('#allTrans').onclick=translateAll;
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#answer').innerText);notice('已复制回答')}catch{const r=document.createRange();r.selectNodeContents($('#answer'));const s=getSelection();s.removeAllRanges();s.addRange(r);notice('已选中回答，可手动复制')}};
+$('#english').onclick=()=>{english=!english;answer()};$('#retry').onclick=retry;
+$('#font').onclick=()=>popup($('#font'),'提词字号',[['type','小',()=>changeScale(.87),'',scale===.87],['type','标准',()=>changeScale(1),'',scale===1],['type','大',()=>changeScale(1.22),'',scale===1.22]],'left');
+$('#short').onclick=()=>{brief=true;answer()};$('#normal').onclick=()=>{brief=false;answer()};
+question.oninput=()=>$('#send').disabled=!question.value.trim();
+$('.entry').onsubmit=e=>{e.preventDefault();ask(question.value.trim())};
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.defaultPrevented)return;
+ if(shell.hidden){if(e.key.toLowerCase()==='h'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();setHidden(false)}return}
+ if(!shade.hidden){
+  if(e.key==='Escape'){e.preventDefault();closeSheet(false)}
+  if(e.target.id==='rename'&&e.key==='Enter'){e.preventDefault();closeSheet(true)}
+  if(e.key==='Tab'){
+   const items=[...$('#drawer').querySelectorAll('button:not(:disabled),input,select')];
+   if(e.shiftKey&&e.target===items[0]){items.at(-1).focus();e.preventDefault()}
+   else if(!e.shiftKey&&e.target===items.at(-1)){items[0].focus();e.preventDefault()}
+  }
+  return
+ }
+ if(e.key==='Escape'){
+  if(!menu.hidden)closeMenu();else if(e.target===question)question.blur();else if(extra){extra='';answer()}else if(focused)toggleFocus();
+  hideTip();return
+ }
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();more();return}
+ if((e.ctrlKey||e.metaKey)&&e.key===','){e.preventDefault();openSheet();return}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ if(!menu.hidden){
+   if(menu.classList.contains('preview')){
+    if(e.key==='Tab'){
+     const items=[...menu.querySelectorAll('input,button')];
+     if(e.shiftKey&&e.target===items[0]||!e.shiftKey&&e.target===items.at(-1)){e.preventDefault();closeMenu()}
+    }
+    return
+   }
+   if(e.key==='Tab'){closeMenu(false);return}
+   if(['ArrowUp','ArrowDown'].includes(e.key)){
+    const items=[...menu.querySelectorAll('button')];items[(items.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();e.preventDefault()
+   }return
+ }
+ if(e.target===question)return;
+ const cmd={f:toggleFocus,h:()=>setHidden(true),m:changeMic,n:next,r:retry,t:translateAll,'/':()=>question.focus(),' ':pause}[e.key.toLowerCase()];
+ if(cmd&&!(e.key===' '&&e.target.closest('button'))){e.preventDefault();cmd()}
+});
+window.addEventListener('resize',()=>{hideTip();closeMenu(false);reveal()});
+dock.addEventListener('pointerdown',()=>closeMenu(false));
+controls();transcript();answer();
+</script>
+</body>
+</html>
