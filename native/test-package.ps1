@@ -21,7 +21,7 @@ $unzipped = Join-Path $temp '便携 预览版'
 $sentinel = Join-Path $installed 'user-note.txt'
 $bin = Join-Path $installed 'MeetingCopilot.exe'
 $expected = Get-ChildItem -LiteralPath $unzipped -Recurse -File
-if ($expected.Count -ne 8) { throw 'Unexpected payload.' }
+if ($expected.Count -ne 9 -or -not (Test-Path -LiteralPath (Join-Path $unzipped 'LICENSE-Sonora.txt'))) { throw 'Unexpected payload.' }
 foreach ($run in 1,2) {
     $p = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /SMOKE /D=$installed" -WindowStyle Hidden -PassThru
     if (-not $p.WaitForExit(30000) -or $p.ExitCode) { throw "Install $run failed" }

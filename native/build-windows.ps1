@@ -25,6 +25,7 @@ $output = Join-Path $root ("release/native/" + (Get-Date -Format 'yyyyMMdd-HHmms
 $stage = Join-Path $output 'portable'
 $null = New-Item -ItemType Directory -Path (Join-Path $stage 'tools')
 Copy-Item -LiteralPath (Join-Path $target 'release/meeting-copilot-native.exe') -Destination (Join-Path $stage 'MeetingCopilot.exe')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE-Sonora.txt') -Destination $stage
 $files = @(
     'LICENSE', 'requirements-funasr.txt', 'requirements-moss.txt',
     'tools/funasr_stream_server.py', 'tools/funasr_device.py',
@@ -38,7 +39,7 @@ $archive = Join-Path $output "$prefix.zip"
 $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
 try {
     $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
-    $expected = $files + 'MeetingCopilot.exe'
+    $expected = $files + 'MeetingCopilot.exe' + 'LICENSE-Sonora.txt'
     if (Compare-Object $expected $entries -CaseSensitive) { throw 'Unexpected portable files' }
 } finally { $zip.Dispose() }
 $artifacts = @($archive)

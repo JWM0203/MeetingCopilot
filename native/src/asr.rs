@@ -6,6 +6,8 @@ mod dsp;
 mod input;
 #[path = "asr/local.rs"]
 mod local;
+#[path = "asr/processing.rs"]
+mod processing;
 #[path = "asr/service.rs"]
 mod service;
 #[cfg(test)]

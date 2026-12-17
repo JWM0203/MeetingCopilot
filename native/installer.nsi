@@ -26,6 +26,7 @@ copy:
   SetOutPath "$INSTDIR"
   File "${STAGE}\MeetingCopilot.exe"
   File "${STAGE}\LICENSE"
+  File "${STAGE}\LICENSE-Sonora.txt"
   File "${STAGE}\requirements-funasr.txt"
   File "${STAGE}\requirements-moss.txt"
   SetOutPath "$INSTDIR\tools"
@@ -58,6 +59,7 @@ cleaned:
   Delete "$INSTDIR\requirements-funasr.txt"
   Delete "$INSTDIR\requirements-moss.txt"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\LICENSE-Sonora.txt"
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
   Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
   DeleteRegKey HKCU "${APPKEY}"
