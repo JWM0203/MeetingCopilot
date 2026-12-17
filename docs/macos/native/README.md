@@ -1,5 +1,7 @@
 # Native macOS 0.3.0-rc.1
 
+[Download for Intel](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · [Download for Apple silicon](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt)
+
 Choose `macos-arm64.zip` for Apple silicon or `macos-x64.zip` for Intel under **About This Mac**. Both require macOS 14.2 or later. The Apple silicon package was cross-compiled on Intel. Hardware testing is pending.
 
 MeetingCopilot can run alongside the existing Electron app. The native client opens a setup wizard and uses its own settings and meeting directory. The bundle includes no API keys, Python runtime or model weights.

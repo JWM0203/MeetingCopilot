@@ -25,13 +25,14 @@
 
 ### 选择安装包
 
-在 [GitHub Releases](https://github.com/JWM0203/MeetingCopilot/releases) 查找 `0.3.0-rc.1`。若该版本尚未列出，可按下文从源码构建。下方的 `0.2.0-beta.2` 下载链接属于旧版 Electron。
+[0.3.0-rc.1 预发布说明](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0-rc.1) · [SHA-256 校验清单](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt) · [旧版 Electron 下载](#下载)
 
-| 电脑 | 选择的文件后缀 | 验证范围 |
+| 电脑 | 下载 | 验证范围 |
 | --- | --- | --- |
-| Windows x64 | `win-x64-setup.exe` 或 `win-x64.zip` | 已检查安装、覆盖安装、卸载和便携版 |
-| Intel Mac | `macos-x64.zip` | 已在 macOS 15.4 运行 |
-| M 系列 Mac | `macos-arm64.zip` | 已检查 arm64 架构和临时签名，尚未在 M 芯片真机运行 |
+| Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | 已检查安装、覆盖安装和卸载 |
+| Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
+| Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | 已在 macOS 15.4 运行 |
+| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | 已检查 arm64 架构和临时签名，尚未在 M 芯片真机运行 |
 
 Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
 

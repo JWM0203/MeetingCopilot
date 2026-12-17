@@ -1,0 +1,55 @@
+name: Native macOS release smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published native release tag
+        type: string
+        required: true
+      sha256:
+        description: Expected SHA-256 of the Apple silicon ZIP
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - name: Verify the public build and render a fictional meeting
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          CHECKSUM: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^native-v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          [[ "$CHECKSUM" =~ ^[a-fA-F0-9]{64}$ ]]
+          [[ "$(uname -m)" == arm64 ]]
+          sw_vers
+          cd "$RUNNER_TEMP"
+          archive="MeetingCopilot-Native-${TAG#native-v}-macos-arm64.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$archive" -o "$archive"
+          printf '%s  %s\n' "$CHECKSUM" "$archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" unpacked
+          app="$PWD/unpacked/MeetingCopilot.app"
+          codesign --verify --deep --strict "$app"
+          for binary in MacOS/MeetingCopilot Frameworks/libMeetingBridge.dylib; do
+            lipo "$app/Contents/$binary" -verify_arch arm64
+          done
+          mkdir frames
+          open -n -W "$app" --args --demo --record "$PWD/frames"
+          python3 - <<'PY'
+          import pathlib, struct
+          for n in range(48):
+              frame = pathlib.Path(f"frames/{n:02}.png").read_bytes()
+              assert frame[:8] == b"\x89PNG\r\n\x1a\n"
+              w, h = struct.unpack(">II", frame[16:24])
+              assert w >= 600 and h >= 360
+          assert pathlib.Path("frames/43.png").read_bytes() != pathlib.Path("frames/45.png").read_bytes()
+          print("Verified 48 Apple silicon demo frames including shortcut recording.")
+          PY

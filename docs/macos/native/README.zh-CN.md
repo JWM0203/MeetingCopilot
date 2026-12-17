@@ -1,5 +1,7 @@
 # macOS 原生版 0.3.0-rc.1
 
+[下载 Intel 版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · [下载 Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt)
+
 在苹果菜单的「关于本机」查看型号。M 系列选 `macos-arm64.zip`，Intel 选 `macos-x64.zip`，均要求 macOS 14.2 或更高版本。Apple 芯片包已在 Intel 上交叉编译，尚待真机验证。
 
 现有 Electron 版可继续使用。原生版使用独立的配置与会议目录，首次启动会打开配置向导。没有预装密钥、Python 或模型权重。

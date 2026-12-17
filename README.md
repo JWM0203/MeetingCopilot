@@ -25,13 +25,14 @@ Follow the transcript and translation on the left. Select a line to get a sugges
 
 ### Choose a package
 
-Look for `0.3.0-rc.1` on [GitHub Releases](https://github.com/JWM0203/MeetingCopilot/releases). If it is not listed yet, use the build steps below. The `0.2.0-beta.2` download further down is the older Electron client.
+[0.3.0-rc.1 prerelease notes](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0-rc.1) · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt) · [Legacy Electron downloads](#download)
 
-| Computer | Filename ending | Checks |
+| Computer | Download | Checks and setup |
 | --- | --- | --- |
-| Windows x64 | `win-x64-setup.exe` or `win-x64.zip` | Install, reinstall, uninstall and portable package |
-| Intel Mac | `macos-x64.zip` | Run on macOS 15.4 |
-| Apple silicon Mac | `macos-arm64.zip` | arm64 binaries and ad hoc signature checked. Hardware validation pending. |
+| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | Install, reinstall and uninstall verified |
+| Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
+| Intel Mac | [Intel ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | Run on macOS 15.4 |
+| Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | arm64 binaries and ad hoc signature checked. Hardware validation pending. |
 
 Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
 
