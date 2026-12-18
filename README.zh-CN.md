@@ -21,7 +21,11 @@
 
 手机扫码即可[用浏览器收音和看字幕](#手机遥控)。在电脑左栏看转写和翻译，点一句发言，右栏给出回答建议。Windows 和 macOS 共用 Rust 界面，云端方案不需要安装 Electron、浏览器内核或 Python。只有选择本地推理时才需要准备对应的 Python 环境和模型。
 
-![原生版的双语转写与回答建议](docs/windows/native/meeting.png)
+[![下载 48 秒中文产品演示，查看电脑和手机上的双语字幕与回答建议](docs/media/film-0.3.0-zh-CN.jpg)](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-zh-CN.mp4)
+
+[中文演示 · 48 秒 · MP4 · 46.1 MB](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-zh-CN.mp4) · [English demo](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-en.mp4) · [桌面实机截图](docs/windows/native/meeting.png)
+
+*视频使用模拟会议。片中二维码分别打开使用指南和项目主页，连接自己的电脑请扫软件里生成的码。*
 
 ### 选择安装包
 

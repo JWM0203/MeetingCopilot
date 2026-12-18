@@ -21,7 +21,11 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 [Pair your phone](#remote-control) for microphone input and live captions. On the desktop, follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python. Local inference requires a separate Python environment and model files.
 
-![Bilingual transcript and suggested reply in the native app](docs/windows/native/meeting-en.png)
+[![Download the 48-second English demo of live captions, translation and suggested replies on desktop and mobile](docs/media/film-0.3.0-en.jpg)](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-en.mp4)
+
+[English demo · 48 s · MP4 · 51.5 MB](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-en.mp4) · [中文演示](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-zh-CN.mp4) · [Desktop screenshot](docs/windows/native/meeting-en.png)
+
+*The film uses a sample meeting. Phone controls are translated for the demo. The browser in 0.3.0 uses Chinese labels.*
 
 ### Choose a package
 
