@@ -64,6 +64,19 @@ try {
     assert.equal(await button('📚 Library').count(), 0);
     await shot('01-main-default-off');
   });
+  await test('production transcript answer style settings save and restore the default', async () => {
+    const style = () => page.getByLabel('Transcript answer style', { exact: true });
+    const readStyle = () => page.evaluate(async () => (await window.mc.getSettings()).llm.transcriptAnswerStyle);
+    assert.equal(await readStyle(), 'standard');
+    for (const [before, after] of [['standard', 'brief'], ['brief', 'standard']]) {
+      await button('Settings').click();
+      assert.equal(await style().inputValue(), before);
+      await style().selectOption(after);
+      await button('Save').click();
+      await poll(async () => await page.locator('.settings').count() === 0, 'answer style settings saved');
+      assert.equal(await readStyle(), after);
+    }
+  });
   await test('same-surface hover, keyboard focus and Escape hints', async () => {
     const hint = button('New session');
     assert.equal(await hint.getAttribute('title'), null);

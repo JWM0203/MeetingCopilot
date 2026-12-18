@@ -1,4 +1,5 @@
 import { RAG_CONTEXT_CHAR_BUDGET } from '../../shared/rag';
+import type { TranscriptAnswerStyle } from '../../shared/protocol';
 /**
  * Prompt construction for meeting/interview answering (pure logic, TDD).
  * R4: (a) manual — answer THIS sentence; (b) continuous — advise on recent
@@ -28,15 +29,24 @@ export function langDirective(lang: AnswerLang): string {
 }
 
 /** teleprompter persona: the output IS what the user reads aloud, verbatim */
-const PERSONA = [
+const persona = (style: TranscriptAnswerStyle, lang: AnswerLang) => [
   '你是我的实时面试提词器。我正在参加面试，屏幕上是面试官说话的实时转录。',
   '你输出的内容就是我接下来要照着念的话，必须遵守：',
   '- 全程用第一人称「我」，口语自然，让我可以一字不改地念出来；',
-  '- 第一句先给结论或直接回应，再展开 2-3 个短要点；',
-  '- 全文控制在 30-60 秒内可念完（约 150-350 字）；',
+  ...(style === 'brief' ? [
+    '- 先给结论，再补一个关键依据或例子；省略背景铺垫和重复总结。',
+    lang === 'english'
+      ? '- 用 1–2 个短句回答，目标不超过约 40 个英文单词。'
+      : '- 用 1–2 个短句回答，目标不超过约 60 个汉字。',
+  ] : [
+    '- 第一句先给结论或直接回应，再展开 2-3 个短要点；',
+    '- 全文控制在 30-60 秒内可念完（约 150-350 字）；',
+  ]),
   '- 不用 Markdown 标题、编号、加粗等书面格式，分点直接换行；',
-  '- 行为/经历类问题按 STAR 展开：情境→任务→行动→结果；',
-  '- 技术类问题先一句话讲思路，再给关键点，必要时给复杂度或对比结论；',
+  ...(style === 'brief' ? [] : [
+    '- 行为/经历类问题按 STAR 展开：情境→任务→行动→结果；',
+    '- 技术类问题先一句话讲思路，再给关键点，必要时给复杂度或对比结论；',
+  ]),
   '- 只能使用【简历】里的真实经历，绝不编造简历之外的公司、项目、数字；',
   '- 没把握的问题，给出稳妥的通用说法，或一句得体的争取思考时间的话术。',
 ];
@@ -87,8 +97,10 @@ export function smartClip(text: string, budget: number, priority: RegExp): strin
  * the LLM prewarm request and every real request share this prefix so the
  * provider's prefix cache (DeepSeek 0.1x pricing + faster prefill) hits.
  */
-export function buildStablePrefix(resume: string, jd: string, lang: AnswerLang): string {
-  const parts = [...PERSONA];
+export function buildStablePrefix(
+  resume: string, jd: string, lang: AnswerLang, style: TranscriptAnswerStyle = 'standard',
+): string {
+  const parts = persona(style, lang);
   const r = resume.trim();
   const j = jd.trim();
   if (r) {
@@ -185,6 +197,7 @@ export interface AnswerPromptInput {
   freeQuestion?: string;
   /** reply language for segment/continuous/free (default chinese) */
   answerLang?: AnswerLang;
+  transcriptAnswerStyle?: TranscriptAnswerStyle;
   /** prior Q&A turns for a coherent session (oldest first) */
   history?: ChatMessage[];
   /** resume slot (双槽资料); falls back to `background` */
@@ -294,7 +307,7 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
   }
 
   // segment / continuous: teleprompter with the stable prefix
-  const msgs: ChatMessage[] = [{ role: 'system', content: buildStablePrefix(resume, jd, lang) }];
+  const msgs: ChatMessage[] = [{ role: 'system', content: buildStablePrefix(resume, jd, lang, input.transcriptAnswerStyle) }];
 
   const retrieved = retrievalBlock(input.retrievedContext);
   if (retrieved) msgs.push({ role: 'user', content: retrieved });
@@ -313,7 +326,7 @@ export function buildAnswerMessages(input: AnswerPromptInput): ChatMessage[] {
     ? `【最近的对话转录】\n${context.join('\n')}`
     : '【最近的对话转录】（暂无）';
   const q = (input.question ?? '').trim();
-  const hint = q ? questionHint(classifyQuestion(q)) : '';
+  const hint = q && input.transcriptAnswerStyle !== 'brief' ? questionHint(classifyQuestion(q)) : '';
   const ask = q
     ? `面试官刚才说：\n“${q}”\n${hint ? hint + '\n' : ''}请直接给出我可以照着念的回答。`
     : '基于上面最近的转录，面试官最新的话需要我回应。请直接给出我可以照着念的回答。';
