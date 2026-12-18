@@ -153,7 +153,7 @@ impl Desk {
                         );
                     } else if std::env::var_os("MC_REMOTE_CERT").is_some() {
                         if ui.button(t("打开网页", "Open browser")).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(link.clone()));
                         }
                     } else if self.lan.open {
                         subtle(
@@ -174,9 +174,30 @@ impl Desk {
                             ),
                         );
                     }
+                    let copied = r
+                        .copied_at
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
+                    if ui
+                        .button(if copied {
+                            t("已复制", "Copied")
+                        } else {
+                            t("复制链接", "Copy link")
+                        })
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(link.clone());
+                        r.copied_at = Some(Instant::now());
+                    }
                     end = ui.button(t("关闭配对", "Close pairing")).clicked();
                 });
             });
+            // The URL and QR are the same one-use invitation. Never log or save it.
+            ui.add_space(4.);
+            ui.add(
+                egui::Label::new(egui::RichText::new(link).monospace().size(12.).color(p.dim))
+                    .wrap()
+                    .selectable(true),
+            );
         } else if !r.approved {
             ui.heading(format!("{}  {}", t("核对码", "Check code"), r.code));
             subtle(
