@@ -1,6 +1,6 @@
 Unicode true
 RequestExecutionLevel user
-Name "MeetingCopilot Native Preview"
+Name "MeetingCopilot Native"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview"
 Icon "..\build\icon.ico"
@@ -37,8 +37,10 @@ copy:
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
-  CreateShortcut "$SMPROGRAMS\MeetingCopilot Native Preview.lnk" "$INSTDIR\MeetingCopilot.exe"
-  WriteRegStr HKCU "${APPKEY}" "DisplayName" "MeetingCopilot Native Preview"
+  ; Keep the RC1 install path and uninstall key so existing installs upgrade in place.
+  CreateShortcut "$SMPROGRAMS\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe"
+  Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
+  WriteRegStr HKCU "${APPKEY}" "DisplayName" "MeetingCopilot Native"
   WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\MeetingCopilot.exe"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -62,6 +64,7 @@ cleaned:
   Delete "$INSTDIR\LICENSE-Sonora.txt"
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
   Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
+  Delete "$SMPROGRAMS\MeetingCopilot Native.lnk"
   DeleteRegKey HKCU "${APPKEY}"
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MeetingCopilotNative"
   StrCmp $0 '"$INSTDIR\MeetingCopilot.exe"' 0 done

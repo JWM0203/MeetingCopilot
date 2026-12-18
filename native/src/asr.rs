@@ -1,9 +1,11 @@
 //! One independent input per Capture. Only the selected ASR endpoint reaches
 //! an audio worker. Credentials from other configuration slots stay out of it.
+mod browser;
 #[path = "asr/dsp.rs"]
 mod dsp;
 #[path = "asr/input.rs"]
 mod input;
+pub use browser::BrowserMic;
 #[path = "asr/local.rs"]
 mod local;
 #[path = "asr/processing.rs"]

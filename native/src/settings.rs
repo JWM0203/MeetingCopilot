@@ -953,6 +953,10 @@ impl Desk {
             }
             Page::Files => self.files(ui, p, en),
             Page::Other => {
+                if !self.demo {
+                    self.remote_settings(ui, p, en);
+                    ui.separator();
+                }
                 title(ui, p, t("共享与录屏", "Sharing and recording"));
                 {
                     let mut on = self.protected == Some(true);

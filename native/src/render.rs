@@ -252,6 +252,11 @@ impl eframe::App for Desk {
             } else {
                 100
             };
+        let delay = if self.remote.is_some() {
+            delay.min(150)
+        } else {
+            delay
+        };
         ctx.request_repaint_after(Duration::from_millis(delay));
     }
 }
@@ -1565,7 +1570,7 @@ fn star(ui: &Ui, at: Pos2, c: Color32) {
     line(ui, at.x + 6., at.y - 9., at.x + 6., at.y - 5., c);
     line(ui, at.x + 4., at.y - 7., at.x + 8., at.y - 7., c)
 }
-fn split_answer(text: &str) -> (&str, &str) {
+pub(crate) fn split_answer(text: &str) -> (&str, &str) {
     let end = text
         .char_indices()
         .find_map(|(i, c)| {

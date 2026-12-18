@@ -5,10 +5,7 @@ use crate::data::{home, resources};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 #[cfg(windows)]
-use std::os::windows::{
-    io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    process::CommandExt,
-};
+use std::os::windows::{io::OwnedHandle, process::CommandExt};
 use std::{
     env,
     io::{BufRead, BufReader, Write},
@@ -24,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(windows)]
-use windows_sys::Win32::System::{JobObjects::*, Threading::CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const FAILED: &str =
     "本地模型启动失败，请检查 Python 环境、依赖和模型缓存 · Check Python, packages and model cache";
@@ -150,32 +147,6 @@ fn ready_port(url: &str) -> Result<u16, String> {
         .ok_or_else(|| FAILED.into())
 }
 
-#[cfg(windows)]
-fn job(child: &Child) -> Result<OwnedHandle, String> {
-    // OwnedHandle closes the last job handle on normal shutdown. Windows
-    // closes it on process exit too, including a crash or forced app exit.
-    unsafe {
-        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if raw.is_null() {
-            return Err(FAILED.into());
-        }
-        let handle = OwnedHandle::from_raw_handle(raw);
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32,
-        ) == 0
-            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
-        {
-            return Err(FAILED.into());
-        }
-        Ok(handle)
-    }
-}
-
 struct Process {
     child: Child,
     #[cfg(windows)]
@@ -211,10 +182,12 @@ impl Process {
             .spawn()
             .map_err(|_| "无法启动本地模型，请检查 Python 路径 · Cannot run Python")?;
         #[cfg(windows)]
-        let guard = job(&child).inspect_err(|_| {
-            let _ = child.kill();
-            let _ = child.wait();
-        })?;
+        let guard = crate::child_job::attach(&child)
+            .map_err(|_| FAILED.to_owned())
+            .inspect_err(|_| {
+                let _ = child.kill();
+                let _ = child.wait();
+            })?;
         let stdout = child.stdout.take().unwrap();
         let marker = match model {
             Model::Whisper => "MC_WHISPER ",

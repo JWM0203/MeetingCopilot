@@ -1,0 +1,75 @@
+name: Build and verify native macOS packages
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/release-native-*']
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-macos-packages.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            cpu: arm64
+            arch: arm64
+          - os: macos-15-intel
+            cpu: x86_64
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      MC_MAC_ARCH: ${{ matrix.cpu }}
+      ARCH: ${{ matrix.arch }}
+      MACOSX_DEPLOYMENT_TARGET: '14.2'
+      RUSTUP_TOOLCHAIN: '1.95.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run tests on the target CPU and package the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == "$MC_MAC_ARCH" ]]
+          sw_vers
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo test --release --locked --manifest-path native/Cargo.toml
+          bash native/build-macos.sh
+      - name: Verify the extracted release and launch without permissions or network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist "$RUNNER_TEMP/frames"
+          archive=(release/native/*/*-macos-"$ARCH".zip)
+          [[ ${#archive[@]} == 1 ]]
+          cp "${archive[0]}" dist/
+          ditto -x -k "${archive[0]}" "$RUNNER_TEMP/extracted"
+          app="$RUNNER_TEMP/extracted/MeetingCopilot.app"
+          codesign --verify --strict --deep "$app"
+          for f in MacOS/MeetingCopilot Frameworks/libMeetingBridge.dylib; do
+            lipo "$app/Contents/$f" -verify_arch "$MC_MAC_ARCH"
+          done
+          open -n -W "$app" --args --demo --record "$RUNNER_TEMP/frames"
+          python3 - <<'PY'
+          import os, pathlib, struct
+          frames = pathlib.Path(os.environ['RUNNER_TEMP']) / 'frames'
+          for n in range(48):
+              frame = (frames / f'{n:02}.png').read_bytes()
+              assert frame[:8] == b'\x89PNG\r\n\x1a\n'
+              width, height = struct.unpack('>II', frame[16:24])
+              assert width >= 600 and height >= 360
+          assert (frames / '43.png').read_bytes() != (frames / '45.png').read_bytes()
+          print("Verified 48 frames from the packaged app.")
+          PY
+          (cd dist && shasum -a 256 *.zip)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-macos-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7

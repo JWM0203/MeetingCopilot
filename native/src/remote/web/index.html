@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>MeetingCopilot · 远程控制</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" id="symbols"><defs>
+<symbol id="wave" viewBox="0 0 32 32"><path d="M3 14v5m6-11v16m7-21v26m7-19v12m6-8v4" stroke-width="3"/></symbol>
+<symbol id="caption" viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h8"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9zm8-3v7m-3-3.5h6"/></symbol>
+<symbol id="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 19h2"/></symbol>
+<symbol id="desktop" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+<symbol id="lang" viewBox="0 0 24 24"><path d="M2 6h13M8 3v3m4 0Q10 15 3 18M5 9q1 4 6 7m1 5 5-13 5 13m-8-4h6"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 4V3H4v12h1"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 .5 6M4 4v6h6"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</defs></svg>
+
+  <main><section class="device primary"><div class="screen" data-tab="talk">
+    <header>
+      <div class="brand"><svg><use href="#wave"/></svg><strong>MeetingCopilot</strong></div>
+      <b class="title">远程控制</b><small class="badge">连接中</small>
+      <button data-act="leave" aria-label="断开" title="断开"><svg><use href="#close"/></svg></button></header>
+    <div class="workspace">
+      <nav>
+        <button data-act="talk" aria-pressed="true"><svg><use href="#caption"/></svg>实时转写</button>
+        <button data-act="reply" aria-pressed="false"><svg><use href="#spark"/></svg>回答建议</button>
+        <button data-act="lang" aria-label="显示译文" title="显示译文" aria-pressed="false"><svg><use href="#lang"/></svg></button>
+      </nav>
+      <section class="thread" aria-label="转写"><div id="lines"></div><p id="partial"></p></section>
+      <article>
+        <div class="quote"></div>
+        <h2></h2><div class="body"></div>
+        <div class="tools">
+          <button data-act="copy" aria-label="复制回答" title="复制回答"><svg><use href="#copy"/></svg></button>
+        </div>
+      </article>
+    </div>
+    <progress max="100" value="0" hidden aria-label="网页收音电平"></progress>
+    <div class="info" role="status" hidden></div><footer>
+      <button data-act="mic"><svg><use href="#mic"/></svg>网页麦克风</button>
+      <div class="scope"></div>
+      <button class="action" data-act="ask"><svg><use href="#spark"/></svg>回答</button>
+    </footer>
+    <aside class="toast" role="status" hidden></aside>
+  </div>
+</section></main>
+<dialog aria-labelledby="heading">
+  <h2 id="heading">正在连接</h2>
+  <div id="code"></div>
+  <p id="detail"></p>
+  <button class="action" id="confirm" hidden></button>
+  <button id="dismiss">断开</button>
+</dialog>
+<script src="/seal.js"></script>
+<script src="/app.js"></script>
+</body></html>

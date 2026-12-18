@@ -75,6 +75,13 @@ impl Desk {
         if self.demo {
             return self.t("正在聆听", "Listening");
         }
+        if self.inputs[1].browser {
+            return if self.inputs[1].started && self.inputs[1].signal == "ok" {
+                self.t("网页麦克风", "Browser mic")
+            } else {
+                self.inputs[1].phase(en)
+            };
+        }
         if let Some(input) = self.inputs.iter().find(|a| !a.error.is_empty()) {
             return input.phase(en);
         }
@@ -168,7 +175,7 @@ impl Desk {
             );
         }
         ui.horizontal(|ui| {
-            if !active && !self.demo {
+            if !active && !self.demo && !self.inputs[1].browser {
                 let live = preview.live.is_some();
                 let action = if live {
                     t("停止检测", "Stop test")

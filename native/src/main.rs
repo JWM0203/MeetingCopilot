@@ -15,6 +15,7 @@ mod menu;
 mod paint;
 #[cfg(target_os = "macos")]
 mod provider_import;
+mod remote;
 mod render;
 mod settings;
 mod setup;

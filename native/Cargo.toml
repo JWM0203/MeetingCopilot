@@ -1,6 +1,6 @@
 [package]
 name = "meeting-copilot-native"
-version = "0.3.0-rc.1"
+version = "0.3.0"
 edition = "2021"
 publish = false
 
@@ -20,10 +20,19 @@ rfd = "0.15"
 regex = "1"
 reqwest = {version="0.12",default-features=false,features=["blocking","json","native-tls","gzip"]}
 tungstenite = {version="0.26",features=["native-tls"]}
-uuid = {version="1",features=["v4"]}
+uuid = {version="1",features=["v4","serde"]}
 zip = {version="4",default-features=false,features=["deflate"]}
 pdf-extract = "0.8"
-tokio = {version="1",features=["rt","time","net"]}
+tokio = {version="1",features=["rt","time","net","macros","sync"]}
+axum = {version="0.8", default-features=false, features=["ws","http1","tokio"]}
+hyper-util = {version="0.1", features=["service","tokio"]}
+hyper = {version="1", features=["server","http1"]}
+tokio-rustls = {version="0.26", default-features=false, features=["ring","tls12"]}
+rcgen = {version="0.13", default-features=false, features=["ring","crypto"]}
+qrcode = {version="0.14", default-features=false}
+if-addrs = "=0.13.4"
+ring = "0.17"
+time = {version="0.3",default-features=false,features=["std"]}
 xml-rs = "0.8"
 encoding_rs = "0.8"
 unicode-normalization = "0.1"

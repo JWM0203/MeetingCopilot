@@ -145,13 +145,20 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                 time.sleep(.1)
             assert found,("window not found",p.poll())
             hwnd = found[0]
-            time.sleep(.65)
+            time.sleep(1.7)
             _,_,width,height=gui.GetClientRect(hwnd)
             def check(on=expected):
                 val=c.c_ulong()
-                assert api.GetWindowDisplayAffinity(c.c_void_p(hwnd),c.byref(val)), "readback failed"
+                # SetWindowDisplayAffinity precedes encrypted persistence. Wait for
+                # both to settle without clicking again or accepting a stale state.
+                deadline = time.monotonic() + 3
+                while True:
+                    assert api.GetWindowDisplayAffinity(c.c_void_p(hwnd),c.byref(val)), "readback failed"
+                    if val.value == (17 if on else 0) and preferences()["stealth"] == on:
+                        break
+                    assert time.monotonic() < deadline, (on, val.value, "protection did not settle")
+                    time.sleep(.05)
                 print("Expected", on, "affinity", val.value, width, height,flush=True)
-                assert val.value == (17 if on else 0)
             check()
             def click(x,y):
                 point=win32api.MAKELONG(round(x*width/940),round(y*height/560))
@@ -164,6 +171,9 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                     win32api.SetCursorPos(target)
                     time.sleep(.08)
                 try:
+                    # Restoring the original cursor can emit WM_MOUSELEAVE, so winit
+                    # needs a distinct in-window move before a repeated coordinate.
+                    gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point-3)
                     gui.PostMessage(hwnd,wc.WM_MOUSEMOVE,0,point)
                     gui.PostMessage(hwnd,wc.WM_LBUTTONDOWN,wc.MK_LBUTTON,point)
                     gui.PostMessage(hwnd,wc.WM_LBUTTONUP,0,point)
@@ -234,7 +244,7 @@ with tempfile.TemporaryDirectory(prefix="mc-隐身-") as folder:
                         assert preferences()["stealth"] == value
                 choose(right_click(expected), 1)  # Settings
                 click(894, 69)    # More
-                click(897, 148)   # Live protection
+                click(897, 228)   # Live protection below the closed pairing section
                 check(not expected)
                 click(822, 531)   # Cancel the remaining draft
                 assert preferences()["stealth"] != expected

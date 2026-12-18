@@ -46,6 +46,7 @@ impl Hint {
 }
 #[derive(Default)]
 pub struct Input {
+    pub browser: bool,
     pub stream: Option<asr::Capture>,
     pub seq: u64,
     pub frames: u64,
@@ -71,6 +72,9 @@ impl Input {
     }
 }
 pub struct Desk {
+    pub remote: Option<crate::remote::Remote>,
+    pub lan: crate::remote::Lan,
+    pub wan: crate::remote::WideArea,
     pub cfg: Config,
     pub draft: Config,
     pub book: Book,
@@ -189,6 +193,9 @@ impl Desk {
         let first = !cfg.setup && !cfg.pre_wizard;
         let page = first.then(|| crate::setup::step(cfg.setup_step));
         let mut desk = Self {
+            remote: None,
+            lan: Default::default(),
+            wan: Default::default(),
             hint: if demo {
                 None
             } else {
@@ -400,6 +407,13 @@ impl Desk {
         // The inline answer controls do not go through the settings sheet.
         let refresh =
             self.page.is_none() && (c.english != self.cfg.english || c.brief != self.cfg.brief);
+        if !self.cfg.same_route(&c, true)
+            || self.cfg.text != c.text
+            || self.cfg.vision != c.vision
+            || self.cfg.vision_mode != c.vision_mode
+        {
+            self.close_remote();
+        }
         self.cfg = c;
         if refresh {
             self.warm();
@@ -522,7 +536,10 @@ impl Desk {
             if self.inputs[i].active() {
                 // Preserve an explicit device change on an already-live mic.
                 // Never restart after an ASR route change or a failed stream.
-                let switch = i == 1 && old.same_route(&cfg, false) && self.inputs[i].started;
+                let switch = i == 1
+                    && !self.inputs[i].browser
+                    && old.same_route(&cfg, false)
+                    && self.inputs[i].started;
                 self.capture(i);
                 if switch && self.demo {
                     self.capture(i);
@@ -543,6 +560,9 @@ impl Desk {
         self.close_page()
     }
     pub fn main_active(&self) -> bool {
+        if self.inputs[1].browser && self.inputs[1].active() {
+            return true;
+        }
         match self.cfg.input_mode.as_str() {
             "both" => self.inputs.iter().any(|a| a.active() || a.switch_mic),
             "mic" => self.inputs[1].active() || self.inputs[1].switch_mic,
@@ -550,6 +570,10 @@ impl Desk {
         }
     }
     pub fn toggle_transcription(&mut self) {
+        if self.inputs[1].browser && self.inputs[1].active() {
+            self.capture(1);
+            return;
+        }
         if self.cfg.input_mode == "mic" {
             self.capture(1);
             return;
@@ -577,6 +601,15 @@ impl Desk {
         }
     }
     pub fn capture(&mut self, i: usize) {
+        if self.inputs[1].browser {
+            if i == 0 || self.inputs[1].stopping {
+                self.note(self.t("请先停止网页收音", "Stop browser audio first"));
+                return;
+            }
+            if let Some(r) = self.remote.as_mut() {
+                r.mic.take();
+            }
+        }
         if std::mem::take(&mut self.inputs[i].switch_mic) {
             return;
         }
@@ -606,7 +639,11 @@ impl Desk {
         if inp.active() {
             inp.stopping = !self.demo;
             inp.stamp = now();
-            inp.origin = self.book.current_id.clone();
+            // Browser packets belong to the meeting that authorized the stream.
+            // Book::add can select the next meeting before the old stream drains.
+            if !inp.browser {
+                inp.origin = self.book.current_id.clone();
+            }
             inp.started = false;
             inp.processing = None;
             inp.partial.clear();
@@ -639,17 +676,7 @@ impl Desk {
                     info: "…".into(),
                     ..Default::default()
                 };
-                let tx = self.tx.clone();
-                thread::spawn(move || {
-                    for mut e in events {
-                        e["seq"] = json!(seq);
-                        e["me"] = json!(i == 1);
-                        if tx.send(e).is_err() {
-                            return;
-                        }
-                    }
-                    enqueue(&tx, json!({"kind":"audioStopped","seq":seq,"me":i==1}));
-                });
+                self.forward_audio(events, seq, i);
                 if first {
                     self.begin = now();
                 }
@@ -677,7 +704,21 @@ impl Desk {
         let cfg = self.cfg.clone();
         thread::spawn(move || ai::warm_prefix(&cfg, &prefix));
     }
+    pub(crate) fn forward_audio(&self, events: Receiver<Value>, seq: u64, i: usize) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            for mut e in events {
+                e["seq"] = json!(seq);
+                e["me"] = json!(i == 1);
+                if tx.send(e).is_err() {
+                    return;
+                }
+            }
+            enqueue(&tx, json!({"kind":"audioStopped","seq":seq,"me":i==1}));
+        });
+    }
     pub fn change(&mut self, i: usize) {
+        self.close_remote();
         self.inputs[1].switch_mic = false;
         self.scope_draft = None;
         self.book.current_id = self.book.sessions[i].id.clone();
@@ -696,6 +737,7 @@ impl Desk {
         }
     }
     pub fn add(&mut self) {
+        self.close_remote();
         let name = format!(
             "{} {}",
             self.t("会议", "Meeting"),
@@ -706,8 +748,17 @@ impl Desk {
         self.rename = Some(name)
     }
     pub fn clear(&mut self, what: &str) {
+        self.close_remote();
         let i = self.book.index();
         let sid = self.book.current_id.clone();
+        let mic = &mut self.inputs[1];
+        if matches!(what, "transcript" | "delete") && mic.browser && mic.origin == sid {
+            // Ignore final segments queued before the user discarded the transcript.
+            *mic = Input {
+                seq: mic.seq + 1,
+                ..Default::default()
+            };
+        }
         if what != "transcript" {
             for t in &mut self.book.sessions[i].turns {
                 if let Some(cancel) = self.active.remove(&t.id) {
@@ -751,6 +802,7 @@ impl Desk {
         self.submit(self.book.current_id.clone(), mode.into(), q, None)
     }
     pub fn quit(&mut self, ctx: &egui::Context) {
+        self.close_remote();
         if self.demo || self.quitting || !self.inputs.iter().any(|a| a.active() || a.stopping) {
             ctx.send_viewport_cmd(Cmd::Close);
             return;
@@ -1168,6 +1220,7 @@ impl Desk {
                 Err(_) => break,
             }
         }
+        self.poll_remote();
         if let Some((sid, id, when)) = &self.auto {
             if *when <= t {
                 let q = self
@@ -1195,6 +1248,10 @@ impl Desk {
                 6500
             };
             if input.stopping && t > input.stamp + max_wait {
+                if input.browser {
+                    input.browser = false;
+                    input.seq += 1;
+                }
                 input.switch_mic = false;
                 input.stopping = false
             }
@@ -1456,6 +1513,7 @@ impl Desk {
                 a.connected = kind == "asrConnected";
             }
             "audioError" | "audioStopped" => {
+                a.browser = false;
                 let switch = std::mem::take(&mut a.switch_mic)
                     && me
                     && a.stopping
@@ -2028,6 +2086,31 @@ mod tests {
         d.protected = None;
         assert!(d.protection_warning());
         d.demo = true;
+    }
+    #[test]
+    fn browser_tail_never_follows_the_current_meeting_or_reappears_after_clear() {
+        let mut d = fixture();
+        let sid = d.book.current_id.clone();
+        d.inputs[1] = Input {
+            browser: true,
+            started: true,
+            origin: sid.clone(),
+            ..Default::default()
+        };
+        d.add();
+        d.capture(1);
+        let tail =
+            json!({"kind":"segment","text":"old browser tail","seq":0,"me":true,"start":now()});
+        d.event(tail.clone());
+        assert!(d.book.active().segments.is_empty());
+        d.change(d.book.sessions.iter().position(|s| s.id == sid).unwrap());
+        assert_eq!(
+            d.book.active().segments.last().unwrap().text,
+            "old browser tail"
+        );
+        d.clear("transcript");
+        d.event(tail);
+        assert!(d.book.active().segments.is_empty());
     }
     #[test]
     fn late_audio_after_timeout_stays_in_origin_and_stale_generation_is_ignored() {
