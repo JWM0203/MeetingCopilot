@@ -1,8 +1,8 @@
-# Native macOS 0.3.0-rc.1
+# Native macOS 0.3.0
 
-[Download for Intel](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · [Download for Apple silicon](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt)
+[Download for Intel](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · [Download for Apple silicon](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
 
-Choose `macos-arm64.zip` for Apple silicon or `macos-x64.zip` for Intel under **About This Mac**. Both require macOS 14.2 or later. The Apple silicon package was cross-compiled on Intel and [launched on a GitHub-hosted arm64 Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416).
+Choose `macos-arm64.zip` for Apple silicon or `macos-x64.zip` for Intel under **About This Mac**. Both require macOS 14.2 or later. [Each build ran on its target architecture](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038).
 
 MeetingCopilot can run alongside the existing Electron app. The native client opens a setup wizard and uses its own settings and meeting directory. The bundle includes no API keys, Python runtime or model weights.
 
@@ -81,6 +81,10 @@ bash tests/macos/run.sh "$out"
 The separate test app requires both `MC_QA_PAID=fixture-only` and `--paid-audio` for paid tests. Supply a provider pair through a private pipe. `player` takes the synthetic player’s own mix. `device` and `mixdown` capture only that process with Core Audio. They never switch to the mixer on failure. All modes disable the microphone. The test app needs its own system audio authorization. On first launch, the runner waits up to 120 seconds for the device to open before it starts the 11-second capture timer. Keep keys out of command lines, screenshots and the repository.
 
 ## Verification
+
+0.3.0 passed Rust tests on both CPU families on macOS 15. Each extracted package passed signature verification, launched and rendered 48 demo frames. These runs did not use a personal Keychain, live microphone, cloud relay session or screen sharing. [Remote Control guide](../../remote-control/README.md)
+
+### Earlier tests
 
 - On Intel, RC1 passed 118 automated tests with 6 skipped. Simulated clicks and key events exercised both shortcut controls. A separate check registered, swapped, cleared and re-registered keys with the macOS global shortcut manager and verified duplicate rejection. The extracted Intel package produced 48 offline frames.
 - The [Apple silicon test](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) downloaded the public ZIP on macOS 15.8.3, checked the SHA-256 digest, ad hoc signature and architecture of the app and Swift bridge, then launched the app and verified 48 offline frames including a change during shortcut recording.

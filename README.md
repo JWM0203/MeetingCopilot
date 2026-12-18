@@ -13,32 +13,53 @@ Live transcription of the other side · first-person teleprompter answers · cap
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[简体中文](README.zh-CN.md) · [Packages](#choose-a-package) · [Performance](#architecture-and-performance) · [Build from source](#build-the-native-app-from-source) · [Shortcuts](#record-a-keyboard-shortcut) · [macOS](#native-macos-app) · [Windows](#native-windows-app) · [Legacy downloads](#download) · [License](#license)
+[简体中文](README.zh-CN.md) · [Packages](#choose-a-package) · [Remote Control](#remote-control) · [Performance](#architecture-and-performance) · [Build from source](#build-the-native-app-from-source) · [Shortcuts](#record-a-keyboard-shortcut) · [macOS](#native-macos-app) · [Windows](#native-windows-app) · [Legacy downloads](#download) · [License](#license)
 
 </div>
 
-## Native desktop 0.3.0-rc.1
+## Native desktop 0.3.0
 
-Follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python. Local inference requires a separate Python environment and model files.
+[Pair your phone](#remote-control) for microphone input and live captions. On the desktop, follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python. Local inference requires a separate Python environment and model files.
 
 ![Bilingual transcript and suggested reply in the native app](docs/windows/native/meeting-en.png)
 
 ### Choose a package
 
-[0.3.0-rc.1 prerelease notes](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0-rc.1) · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt) · [Legacy Electron downloads](#download)
+[0.3.0 release notes](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt) · [Legacy Electron downloads](#download)
 
 | Computer | Download | Checks and setup |
 | --- | --- | --- |
-| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | Install, reinstall and uninstall verified |
-| Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
-| Intel Mac | [Intel ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | Run on macOS 15.4 |
-| Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | [Launched on a GitHub-hosted Apple silicon Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) and rendered 48 offline frames. Audio and sharing remain untested on this platform. |
+| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | Install, reinstall and uninstall verified |
+| Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
+| Intel Mac | [Intel ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) tests, signature check, launch and 48 offline frames |
+| Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) tests, signature check, launch and 48 offline frames |
 
-Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
+Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** under **About This Mac**, unzip the matching package and open `MeetingCopilot.app`. The Mac builds are ad hoc signed and await notarization. Windows packages are unsigned. Mac package tests did not exercise live audio, internet relay sessions with cloud providers or screen sharing. Compare SHA-256 hashes with those on the release page. If the OS blocks a downloaded copy, you can build from source.
+
+### Remote Control
+
+Use your phone as a microphone, read bilingual captions or select a line for a suggested reply. Keep the desktop app running. It manages the models and API keys. Your phone only needs a browser.
+
+![Remote Control showing the transcript and reply side by side on a wide screen and in tabs on a phone](docs/remote-control/remote.gif)
+
+*Two layouts of one scripted meeting. Each session pairs one browser tab. The web controls currently use Chinese.*
+
+1. Select speech recognition in **Settings → Audio** and check translation and replies in **Models**. Pause desktop capture if you want to use your phone's microphone.
+2. Open **Settings → More → Connect browser · Experimental → Internet**. Review the relay notice and click **Start internet pairing**. Scan the QR or use **Copy link**. Match the six digits on both screens before confirming on the desktop.
+3. The browser starts read-only. Enable **Allow browser microphone**, **Allow questions** and **Translate new speech** as needed. Tap **网页麦克风** on the phone and grant access. Wait for **收音中**, speak, select a transcript line and tap **回答选中句** for a reply.
+4. Keep the tab open after a brief outage. Restart the microphone manually once it reconnects. Select **Revoke** on the computer to end the session.
+
+**Internet** works over mobile data or another Wi-Fi network without installing a certificate. It requires OpenSSH and a temporary third-party relay at tunnl.gg. The relay delivers the web app and sees the temporary URL and connection metadata. Only use it if you trust that service. **LAN** uses a direct connection and a trusted certificate. Get participants' consent. Cloud fees may apply. Desktop capture protection does not cover the web page.
+
+Each pairing generates a one-use link. It expires after 5 minutes for Internet or 60 seconds for LAN. The QR and **Copy link** contain the same address, in the form `https://<temporary-host>.tunnl.gg/pair/<one-time-invite>` for Internet. Keep yours private.
+
+<a href="docs/remote-control/README.md"><img src="docs/remote-control/guide-en.png" alt="Scan to read the Remote Control guide" width="135"></a>
+
+This QR opens the [Remote Control guide](docs/remote-control/README.md). To pair, scan the code in your own desktop app.
 
 ### Architecture and performance
 
-**The Windows x64 installer shrank 98.1%, from 190.53 MiB in [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) to 3.63 MiB.** The native packages omit Chromium and Node.js. Optional Python environments and local model weights require additional storage.
+**The Windows x64 installer shrank 97.8%, from 190.53 MiB in [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) to 4.26 MiB.** The native packages omit Chromium and Node.js. Optional Python environments and local model weights require additional storage.
 
 | Component | Electron desktop | Native desktop |
 | --- | --- | --- |
@@ -46,7 +67,7 @@ Both Mac packages require macOS 14.2 or later. Check **Chip** or **Processor** u
 | Audio | Browser media capture and Web Audio | WASAPI loopback on Windows and Core Audio on Mac. The microphone runs independently with echo cancellation, noise suppression and automatic gain control. |
 | Speech and replies | Electron coordinates a speech worker and local model processes | Rust handles cloud speech, translation, replies, retrieval and meetings. A Swift bridge connects macOS services. Optional local speech and embedding inference use Python. |
 
-The table uses a separate local baseline, the size-optimized Electron 0.2.0-beta.3 build.
+The historical benchmark below compares a size-optimized local Electron 0.2.0-beta.3 build with Rust 0.3.0-rc.1 before Remote Control. It does not measure 0.3.0 memory or startup time with Remote Control enabled.
 
 | Same Windows 11 x64 PC | Electron beta.3 | Rust RC1 | Change |
 | --- | ---: | ---: | ---: |
@@ -62,7 +83,7 @@ Each build ran once to warm up, then five times in alternating order. Values are
 
 ### Build the native app from source
 
-These commands check out the RC1 tag. See [Development](#development) for the legacy Electron npm commands. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
+These commands check out the 0.3.0 tag. See [Development](#development) for the legacy Electron npm commands. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
 
 #### Windows x64 · PowerShell 7
 
@@ -73,8 +94,8 @@ git --version
 rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
 $env:RUSTUP_TOOLCHAIN = '1.95.0-x86_64-pc-windows-msvc'
 rustc --version
-git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
-cd MeetingCopilot-rc1
+git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
+cd MeetingCopilot-0.3.0
 $dist = ./native/build-windows.ps1 -PortableOnly | Select-Object -Last 1
 & (Join-Path $dist 'portable/MeetingCopilot.exe')
 ```
@@ -93,8 +114,8 @@ export RUSTUP_TOOLCHAIN=1.95.0
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432
-git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
-cd MeetingCopilot-rc1
+git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
+cd MeetingCopilot-0.3.0
 set -o pipefail
 log=$(mktemp)
 cargo test --release --locked --manifest-path native/Cargo.toml && \

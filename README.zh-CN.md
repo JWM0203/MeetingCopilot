@@ -13,32 +13,53 @@
 <a href="https://www.xiaohongshu.com/discovery/item/6a50df530000000007020f79?source=webshare&xhsshare=pc_web&xsec_token=ABbqtJXWoEQSYl-hNrBxJbXeGEZWoH6YjnAYj97pjKEpo=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-视频效果-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书视频效果"></a>
 <a href="https://www.xiaohongshu.com/discovery/item/6a50ddc800000000080027a6?source=webshare&xhsshare=pc_web&xsec_token=YBsteWYkixo34xXwfYeNXKL1SFbiOeg7mxQAZyq7wQIc4=&xsec_source=pc_share"><img src="https://img.shields.io/badge/小红书-开源推文-ff2442?style=flat-square&logo=xiaohongshu&logoColor=white" alt="小红书开源推文"></a>
 
-[English](README.md) · [安装包](#选择安装包) · [架构与性能](#架构与性能) · [命令行部署](#从源码部署原生版) · [快捷键](#直接按键设置快捷键) · [macOS](#macos-原生版) · [Windows](#windows-原生版) · [旧版下载](#下载) · [协议](#协议)
+[English](README.md) · [安装包](#选择安装包) · [手机遥控](#手机遥控) · [架构与性能](#架构与性能) · [命令行部署](#从源码部署原生版) · [快捷键](#直接按键设置快捷键) · [macOS](#macos-原生版) · [Windows](#windows-原生版) · [旧版下载](#下载) · [协议](#协议)
 
 </div>
 
-## 原生桌面版 0.3.0-rc.1
+## 原生桌面版 0.3.0
 
-在左栏看转写和翻译，点一句发言，右栏给出回答建议。Windows 和 macOS 共用 Rust 界面，云端方案不需要安装 Electron、浏览器内核或 Python。只有选择本地推理时才需要准备对应的 Python 环境和模型。
+手机扫码即可[用浏览器收音和看字幕](#手机遥控)。在电脑左栏看转写和翻译，点一句发言，右栏给出回答建议。Windows 和 macOS 共用 Rust 界面，云端方案不需要安装 Electron、浏览器内核或 Python。只有选择本地推理时才需要准备对应的 Python 环境和模型。
 
 ![原生版的双语转写与回答建议](docs/windows/native/meeting.png)
 
 ### 选择安装包
 
-[0.3.0-rc.1 预发布说明](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0-rc.1) · [SHA-256 校验清单](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt) · [旧版 Electron 下载](#下载)
+[0.3.0 发布说明](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [SHA-256 校验清单](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt) · [旧版 Electron 下载](#下载)
 
 | 电脑 | 下载 | 验证范围 |
 | --- | --- | --- |
-| Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64-setup.exe) · 3.63 MiB | 已检查安装、覆盖安装和卸载 |
-| Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-win-x64.zip) · 4.84 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
-| Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · 5.27 MiB | 已在 macOS 15.4 运行 |
-| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · 5.13 MiB | 已在 [GitHub 的 Apple 芯片 Mac](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416) 上启动并生成 48 帧离线演示，未测收音与共享 |
+| Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | 已检查安装、覆盖安装和卸载 |
+| Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
+| Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |
+| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |
 
-Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
+Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。本次 Mac 包验证不包括真实收音、跨网云服务或屏幕共享。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
+
+### 手机遥控
+
+打开电脑上的会议，用手机收音、看双语字幕、点选发言获取回答。手机无需装 App，模型和 API 密钥由桌面端管理。电脑需要保持运行。
+
+![手机遥控演示，宽屏并排显示转写和回答，窄屏可切换两栏](docs/remote-control/remote.gif)
+
+*同一段模拟会议的宽屏与窄屏布局。每次配对只连接一个浏览器标签页。*
+
+1. 在「设置 → 音频」选好识别服务，在「模型」检查翻译与回答配置。要用手机收音，先暂停电脑收音。
+2. 打开「设置 → 其他 → 连接浏览器 · 实验 → 跨网 · 4G」，阅读提示后点「开启跨网配对」。手机扫码，或点「复制链接」在自己的浏览器打开。核对两端的六位数字，一致后在电脑确认。
+3. 初始只读。在电脑按需开启「允许网页麦克风」「允许网页提问」「自动翻译新发言」。在手机点「网页麦克风」并授权，看到「收音中」后说话。选一句转写，点「回答选中句」。
+4. 短暂断网时保持原标签页打开，恢复连接后手动开麦。电脑点「断开并撤销」即可结束。
+
+**跨网**通过 OpenSSH 和第三方临时中继 tunnl.gg 工作，支持手机流量和其他 Wi-Fi，免装证书。中继提供网页脚本，能看到临时地址和连接信息，请只在信任该服务时启用。**局域网**可直连，手机需要信任对应证书。云服务可能计费，使用前请征得与会者同意。桌面隐身不覆盖浏览器。
+
+每次配对随机生成一次性链接。跨网有效 5 分钟，局域网有效 60 秒。二维码与「复制链接」共用地址。示例格式为 `https://<临时子域名>.tunnl.gg/pair/<一次性邀请>`，请勿公开自己的链接。
+
+<a href="docs/remote-control/README.zh-CN.md"><img src="docs/remote-control/guide-zh-CN.png" alt="扫码查看手机遥控指南" width="147"></a>
+
+上方二维码只打开[手机遥控指南](docs/remote-control/README.zh-CN.md)。要连接自己的电脑，请扫软件里生成的码。
 
 ### 架构与性能
 
-**Windows x64 安装包从 [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) 的 190.53 MiB 减到 3.63 MiB，缩小 98.1％。** 原生包不再捆绑 Chromium 和 Node.js。本地模型与 Python 运行环境按需安装，体积另计。
+**Windows x64 安装包从 [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) 的 190.53 MiB 减到 4.26 MiB，缩小 97.8％。** 原生包不再捆绑 Chromium 和 Node.js。本地模型与 Python 运行环境按需安装，体积另计。
 
 | 环节 | Electron 桌面版 | 原生桌面版 |
 | --- | --- | --- |
@@ -46,7 +67,7 @@ Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，�
 | 收音 | 经浏览器媒体接口与 Web Audio 处理 | Windows 用 WASAPI 回环，Mac 用 Core Audio 采集播放声音。麦克风可单独启停，支持回声消除、降噪和自动增益 |
 | 识别与回答 | Electron 主进程、独立识别进程与本地模型进程协作 | Rust 负责云端 ASR、翻译、回答、资料检索和会话。Mac 通过 Swift 接入系统功能。可选的本地识别和向量推理使用 Python |
 
-下面用已经瘦身过的 Electron 0.2.0-beta.3 本机构建作为对照，和上面的公开发行版分别统计。
+下表保留加入手机遥控之前的历史实测。对比的是本机瘦身版 Electron 0.2.0-beta.3 与 Rust 0.3.0-rc.1。没有测量 0.3.0 开启遥控后的内存和启动时间。
 
 | 同机 Windows 11 x64 测试 | Electron beta.3 | Rust RC1 | 变化 |
 | --- | ---: | ---: | ---: |
@@ -62,7 +83,7 @@ Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，�
 
 ### 从源码部署原生版
 
-以下命令固定到 RC1 发布标签。旧版 Electron 的 npm 命令见[开发](#开发)。新建一个工作目录，按自己的平台运行一段即可。已在同版本仓库根目录的用户可以跳过 `git clone` 和 `cd`。首次构建会下载 Rust 依赖，运行前请退出其他原生版实例。云端方案无需 npm、Node.js 或 Python。
+以下命令固定到 0.3.0 发布标签。旧版 Electron 的 npm 命令见[开发](#开发)。新建一个工作目录，按自己的平台运行一段即可。已在同版本仓库根目录的用户可以跳过 `git clone` 和 `cd`。首次构建会下载 Rust 依赖，运行前请退出其他原生版实例。云端方案无需 npm、Node.js 或 Python。
 
 #### Windows x64 · PowerShell 7
 
@@ -73,8 +94,8 @@ git --version
 rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
 $env:RUSTUP_TOOLCHAIN = '1.95.0-x86_64-pc-windows-msvc'
 rustc --version
-git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
-cd MeetingCopilot-rc1
+git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
+cd MeetingCopilot-0.3.0
 $dist = ./native/build-windows.ps1 -PortableOnly | Select-Object -Last 1
 & (Join-Path $dist 'portable/MeetingCopilot.exe')
 ```
@@ -93,8 +114,8 @@ export RUSTUP_TOOLCHAIN=1.95.0
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432
-git clone --depth 1 --branch native-v0.3.0-rc.1 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-rc1
-cd MeetingCopilot-rc1
+git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
+cd MeetingCopilot-0.3.0
 set -o pipefail
 log=$(mktemp)
 cargo test --release --locked --manifest-path native/Cargo.toml && \
@@ -117,7 +138,7 @@ cargo test --release --locked --manifest-path native/Cargo.toml && \
 
 ![Windows 直接按键设置显示或隐藏快捷键](docs/windows/native/shortcuts.gif)
 
-[查看 Mac 按键录入动图](docs/macos/native/shortcuts.gif) · [候选版更新记录](CHANGELOG.md)
+[查看 Mac 按键录入动图](docs/macos/native/shortcuts.gif) · [更新记录](CHANGELOG.md)
 
 ## macOS 原生版
 

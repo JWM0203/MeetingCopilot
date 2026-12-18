@@ -1,8 +1,8 @@
-# macOS 原生版 0.3.0-rc.1
+# macOS 原生版 0.3.0
 
-[下载 Intel 版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-x64.zip) · [下载 Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/MeetingCopilot-Native-0.3.0-rc.1-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0-rc.1/SHA256SUMS.txt)
+[下载 Intel 版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · [下载 Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
 
-在苹果菜单的「关于本机」查看型号。M 系列选 `macos-arm64.zip`，Intel 选 `macos-x64.zip`，均要求 macOS 14.2 或更高版本。Apple 芯片包在 Intel 上交叉编译，并通过了 [GitHub 托管的 arm64 Mac 启动测试](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416)。
+在苹果菜单的「关于本机」查看型号。M 系列选 `macos-arm64.zip`，Intel 选 `macos-x64.zip`，均要求 macOS 14.2 或更高版本。两种安装包已[分别在对应架构的 Mac 上构建和启动](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038)。
 
 现有 Electron 版可继续使用。原生版使用独立的配置与会议目录，首次启动会打开配置向导。没有预装密钥、Python 或模型权重。
 
@@ -81,6 +81,10 @@ bash tests/macos/run.sh "$out"
 开发测试程序与日常使用的程序分开。需要测试云端时，须同时指定 `MC_QA_PAID=fixture-only` 和 `--paid-audio`，通过私有管道传入服务配置。`player` 取测试播放器的混音，`device` 和 `mixdown` 只回采测试进程。三种路径都关闭麦克风，设备路径失败不会自动切换到混音。测试应用有独立的系统音频授权，测试调用可能计费。首次运行最多等待 120 秒，设备就绪后才开始计算 11 秒测试时长。不要在命令行、仓库或截图中放密钥。
 
 ## 验证范围
+
+0.3.0 在两种芯片的 macOS 15 上分别完成 Rust 测试、校验签名、解压启动和 48 帧离线演示。本轮没有使用个人钥匙串、真实麦克风、跨网云服务或共享屏幕。[手机遥控指南](../../remote-control/README.zh-CN.md)
+
+### 历史测试
 
 - RC1 在 Intel Mac 上通过 118 项自动化测试，跳过 6 项。两个快捷键按钮均经过模拟点击与按键测试。另在真实的 macOS 全局快捷键管理器中验证了注册、交换、拒绝重复、清空和重新注册。Intel 安装包解压后使用离线演示生成 48 帧。
 - [Apple 芯片启动测试](https://github.com/JWM0203/MeetingCopilot/actions/runs/50115009416)从公开发布页下载 ZIP，在 macOS 15.8.3 上核对 SHA-256、临时签名、主程序和 Swift 库的架构，启动应用并检查了 48 帧离线演示，包括快捷键录入前后的画面变化。

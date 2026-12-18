@@ -1,5 +1,27 @@
 # Changelog / 更新记录
 
+## 0.3.0 · Rust + Remote Control / 手机遥控
+
+[Release / 下载](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [使用指南](docs/remote-control/README.zh-CN.md) · [Guide](docs/remote-control/README.md) · [Validation](docs/remote-control/VALIDATION.md)
+
+### 简体中文
+
+Windows 和 macOS 原生版加入 **Remote Control 手机遥控**。电脑运行 MeetingCopilot，手机用浏览器收音、看双语字幕、点选发言获得回答。无需另装手机 App。
+
+- 在「设置 → 其他 → 连接浏览器 · 实验」选择「跨网 · 4G」或「局域网 · 手机」。扫码或复制一次性链接，核对两端的六位数字后在电脑确认。
+- 默认只读。网页麦克风、提问和自动翻译分别开启。断线后原标签页可以短时重连，需手动恢复收音。切换会议或撤销授权后请重新配对。
+- 跨网需要 OpenSSH 客户端，使用第三方 tunnl.gg 临时中继，手机免装证书。中继提供网页脚本并能看到临时地址和连接信息。请只在信任该服务时启用。局域网直连需要手机信任对应证书。桌面隐身不覆盖浏览器。
+- API 密钥留在电脑。调用云端识别、翻译或回答时，服务商仍会接收所需音频或文字并可能计费。使用前请征得与会者许可。
+
+### English
+
+**Remote Control** brings live captions, translations, microphone input and suggested replies to a phone browser while MeetingCopilot runs on Windows or macOS. The browser controls currently use Chinese.
+
+- In **Settings → More → Connect browser · Experimental**, choose **Internet** or **LAN · Phone**. Scan or copy the one-use link, compare all six digits and confirm on the desktop.
+- Each tab starts read-only. Grant microphone, question and translation controls separately. The original tab can reconnect after a brief outage. Restart capture manually. Changing meetings or revoking access ends the session.
+- Internet mode uses an OpenSSH client and a temporary tunnl.gg relay without installing a phone certificate. Only enable it if you trust the relay to serve the web app and see the temporary address and connection metadata. Direct LAN mode requires a certificate the phone trusts. Desktop capture protection does not extend to browser tabs.
+- API keys stay on the computer. Cloud providers receive the audio or text needed for the requested tasks and may charge for use. Get the participants' consent.
+
 ## 0.3.0-rc.1 · Native desktop / 原生桌面版候选版本
 
 ### 简体中文
