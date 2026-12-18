@@ -454,3 +454,9 @@ node tools/rt-asr-smoke.mjs   # 流式转录协议冒烟（需设 MC_RT_URL / MC
 ## 协议
 
 **[Apache License 2.0](LICENSE)**——在协议条款下可自由使用、修改、再分发，包括商业用途。
+
+## 支持作者
+
+开源不易，好用可以请作者喝杯奶茶！
+
+<img src="docs/media/author-support-qr.jpg" alt="作者打赏二维码" width="240">

@@ -458,3 +458,9 @@ This tool is intended for personal learning and assistive use. Whether and how r
 ## License
 
 **[Apache License 2.0](LICENSE)** — free to use, modify and redistribute, including commercially, under the terms of the license.
+
+## 支持作者
+
+开源不易，好用可以请作者喝杯奶茶！
+
+<img src="docs/media/author-support-qr.jpg" alt="作者打赏二维码" width="240">
