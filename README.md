@@ -463,4 +463,6 @@ This tool is intended for personal learning and assistive use. Whether and how r
 
 开源不易，好用可以请作者喝杯奶茶！
 
-<img src="docs/media/author-support-qr.jpg" alt="作者打赏二维码" width="240">
+| 支付宝（Alipay） | 微信支付（WeChat Pay） |
+| :---: | :---: |
+| <img src="docs/media/author-support-qr.jpg" alt="支付宝打赏二维码" width="200"> | <img src="docs/media/author-support-wechat-qr.jpg" alt="微信支付打赏二维码" width="200"> |

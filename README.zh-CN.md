@@ -459,4 +459,6 @@ node tools/rt-asr-smoke.mjs   # 流式转录协议冒烟（需设 MC_RT_URL / MC
 
 开源不易，好用可以请作者喝杯奶茶！
 
-<img src="docs/media/author-support-qr.jpg" alt="作者打赏二维码" width="240">
+| 支付宝（Alipay） | 微信支付（WeChat Pay） |
+| :---: | :---: |
+| <img src="docs/media/author-support-qr.jpg" alt="支付宝打赏二维码" width="200"> | <img src="docs/media/author-support-wechat-qr.jpg" alt="微信支付打赏二维码" width="200"> |
