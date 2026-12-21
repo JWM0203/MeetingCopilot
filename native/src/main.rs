@@ -97,16 +97,26 @@ fn launch() -> Result<(), String> {
                 match legacy::read_settings(&dir, cfg.clone()) {
                     Ok(Some((mut imported, review))) => {
                         imported.pre_wizard = true;
-                        if imported.save().is_ok() {
-                            keys_to_reenter = review.keys_to_reenter;
-                            settings_restored = true;
-                            cfg = imported;
-                        } else {
-                            restore_failed = true;
+                        if std::env::var_os("MC_TRACE_LEGACY_STARTUP").is_some() {
+                            eprintln!("MeetingCopilot migration saving compatible settings");
+                        }
+                        match imported.save() {
+                            Ok(()) => {
+                                keys_to_reenter = review.keys_to_reenter;
+                                settings_restored = true;
+                                cfg = imported;
+                            }
+                            Err(e) => {
+                                eprintln!("MeetingCopilot migration settings write: {:?}", e.kind());
+                                restore_failed = true;
+                            }
                         }
                     }
                     Ok(None) => {}
-                    Err(_) => restore_failed = true,
+                    Err(e) => {
+                        eprintln!("MeetingCopilot migration settings read: {:?}", e.kind());
+                        restore_failed = true;
+                    }
                 }
             }
         }

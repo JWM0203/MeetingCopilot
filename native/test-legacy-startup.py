@@ -1,8 +1,10 @@
 """Smoke the actual packaged app's normal startup on Windows/macOS; no providers."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 import time
@@ -31,9 +33,9 @@ def launch(env, verify, observed, stderr):
                 return
             time.sleep(.15)
         stderr.seek(0)
-        keychain_status = [line.decode("ascii", "replace") for line in stderr.read().splitlines()
-                           if line.startswith(b"MeetingCopilot keychain ")]
-        raise AssertionError(f"Packaged startup timed out; {observed()}; {keychain_status}")
+        status = [line.decode("ascii", "replace") for line in stderr.read().splitlines()
+                  if line.startswith((b"MeetingCopilot keychain ", b"MeetingCopilot migration "))]
+        raise AssertionError(f"Packaged startup timed out; {observed()}; {status}")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -48,8 +50,8 @@ def write(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
 
 
-with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
-    root = Path(temporary)
+with ExitStack() as cleanup:
+    root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="mc-legacy-start-")))
     env = dict(os.environ)
     env.pop("MC_NATIVE_HOME", None)
     if sys.platform == "win32":
@@ -58,14 +60,23 @@ with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
         env["LOCALAPPDATA"] = str(root / "Local")
         settings_name = "settings.dpapi"
     elif sys.platform == "darwin":
-        base = root / "Library/Application Support"
-        env["HOME"] = str(root)
+        if (os.getenv("GITHUB_ACTIONS") != "true"
+                or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+            raise SystemExit("macOS packaged smoke requires a fresh GitHub-hosted runner")
+        # Keep the same HOME as the security utility that set up this runner's
+        # disposable keychain. Never replace or read a pre-existing profile.
+        base = Path(env["HOME"]) / "Library/Application Support"
         settings_name = "settings.sealed"
     else:
         raise SystemExit("Requires a Windows or macOS packaged application")
     legacy = base / "MeetingCopilot"
     native = base / "MeetingCopilotNative"
-    legacy.mkdir(parents=True)
+    if sys.platform == "darwin":
+        native.mkdir(parents=True, exist_ok=False)
+        cleanup.callback(shutil.rmtree, native)
+    legacy.mkdir(parents=True, exist_ok=False)
+    if sys.platform == "darwin":
+        cleanup.callback(shutil.rmtree, legacy)
     old_book = legacy / "sessions.json"
     old_settings = legacy / "settings.json"
     new_book = native / "sessions.json"
