@@ -1104,6 +1104,30 @@ impl Desk {
         if self.demo {
             return;
         }
+        if slot == "legacy-settings" {
+            let Some(dir) = electron_home() else { return };
+            let msg = match legacy::read_settings(&dir, self.draft.clone()) {
+                Ok(Some((cfg, review))) => {
+                    self.draft = cfg;
+                    if review.keys_to_reenter > 0 {
+                        self.t("兼容设置已载入。部分服务密钥需重新填写，确认后请保存。",
+                            "Compatible settings loaded. Re-enter unavailable provider keys, then save.")
+                    } else {
+                        self.t(
+                            "兼容设置已载入，请核对后保存。",
+                            "Compatible settings loaded. Review and save.",
+                        )
+                    }
+                }
+                Ok(None) => self.t("未找到旧版设置文件。", "No Electron settings file found."),
+                Err(_) => self.t(
+                    "无法读取旧版设置，原文件未改动。",
+                    "Could not read Electron settings. Originals are unchanged.",
+                ),
+            };
+            self.note(msg);
+            return;
+        }
         let (tx, sid, slot) = (
             self.tx.clone(),
             self.book.current_id.clone(),

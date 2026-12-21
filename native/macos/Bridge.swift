@@ -144,13 +144,23 @@ private func key(_ create:Bool) -> SymmetricKey? {
     var result:CFTypeRef?
     let found=SecItemCopyMatching(query as CFDictionary,&result)
     if found == errSecSuccess, let data=result as? Data, data.count == 32 {return SymmetricKey(data:data)}
-    guard create && found == errSecItemNotFound else {return nil}
+    guard create && found == errSecItemNotFound else {
+        if found != errSecSuccess {
+            FileHandle.standardError.write(Data("MeetingCopilot keychain lookup: \(found)\n".utf8))
+        }
+        return nil
+    }
     var add=base
     let fresh=SymmetricKey(size:.bits256)
     add[kSecValueData as String] = fresh.withUnsafeBytes { Data($0) }
-    add[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    // This profile uses the existing file-based login keychain and its default
+    // item ACL. kSecAttrAccessible is valid for the data protection keychain,
+    // not this backend. Do not move or recreate an existing profile key.
     let status = SecItemAdd(add as CFDictionary,nil)
     if status == errSecDuplicateItem {return key(false)}
+    if status != errSecSuccess {
+        FileHandle.standardError.write(Data("MeetingCopilot keychain add: \(status)\n".utf8))
+    }
     return status == errSecSuccess ? fresh : nil
 }
 @_cdecl("mc_crypt")

@@ -234,7 +234,9 @@ With local transcription selected, answers, translation, memory summaries, promp
 
 ### Import meetings or roll back
 
-The native profile lives under `%APPDATA%\MeetingCopilotNative`. Choose **Settings → Files → Import a sessions.json copy**, then select the old client's sessions file. Re-enter keys and select the library folder and meeting scope again. To roll back, quit the native client and launch the existing one. New conversations do not sync between profiles.
+The Native 0.3.1 upgrade looks for the Electron profile on the same computer (%APPDATA%/MeetingCopilot on Windows, ~/Library/Application Support/MeetingCopilot on macOS). It copies supported meeting history once and preserves existing Native meetings and the original Electron files. If Native has no saved settings, it also imports compatible provider routes, language and appearance preferences. If you already opened Native, go to **Settings → Files → Load compatible Electron settings**, review the changes, then save. Re-enter provider keys; device permissions and document library access are not migrated.
+
+If the old profile is in a custom folder, use **Settings → Files → Import a sessions.json copy**; no Markdown export is required. A manual import makes a new copy, so do not import the same file repeatedly. Native and Electron keep separate profiles: quit Native and open Electron to roll back. New meetings do not sync between them.
 
 See the [validation record and model setup](docs/windows/native/VALIDATION.md) and [architecture comparison in Chinese](native/ARCHITECTURE.zh-CN.md). Local tests covered physical speaker leakage, same-PC WebRTC sharing and a separate desktop recording. Short live samples passed with Bailian for speech, DeepSeek for translation and answers, and MiMo for vision. Cross-device meetings, sustained dual-input capture and live MiMo segment transcription still need validation.
 
