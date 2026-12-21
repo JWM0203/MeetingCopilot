@@ -93,6 +93,19 @@ jobs:
                           break
                       time.sleep(.2)
                   else:
+                      print("Candidate runtime lock exists:", (native / "instance.lock").exists())
+                      report = stage / "candidate-stack.txt"
+                      try:
+                          subprocess.run(["/usr/bin/sample", str(proc.pid), "1", "1", "-file", str(report)],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
+                          if report.exists():
+                              # Report only name matches on the synthetic job, not the raw stack.
+                              stack = report.read_text(errors="replace")
+                              stages = ["SecItemCopyMatching", "SecurityAgent", "securityd",
+                                        "Authorization", "mc_crypt", "rfd", "MeetingCopilotNative"]
+                              print("Waiting stack markers:", [name for name in stages if name in stack])
+                      except (OSError, subprocess.TimeoutExpired):
+                          print("Waiting stack unavailable")
                       log.seek(0)
                       for line in log.read().splitlines():
                           if line.startswith(b"MeetingCopilot keychain ") or b"Cannot read the local settings" in line:
