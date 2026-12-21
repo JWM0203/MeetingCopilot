@@ -107,7 +107,10 @@ fn launch() -> Result<(), String> {
                                 cfg = imported;
                             }
                             Err(e) => {
-                                eprintln!("MeetingCopilot migration settings write: {:?}", e.kind());
+                                eprintln!(
+                                    "MeetingCopilot migration settings write: {:?}",
+                                    e.kind()
+                                );
                                 restore_failed = true;
                             }
                         }

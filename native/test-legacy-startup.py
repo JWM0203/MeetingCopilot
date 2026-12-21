@@ -116,6 +116,30 @@ with ExitStack() as cleanup:
     assert new_book.read_bytes() == native_book_bytes, "Restart rewrote or duplicated history"
     assert new_settings.read_bytes() == native_settings_bytes, "Restart replaced native preferences"
     assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
+
+    # Simulate an already-used Native profile: retain its real protected
+    # settings, but seed a distinct active Native meeting with no import marker.
+    write(new_book, {
+        "currentId": "native-existing",
+        "sessions": [{"id": "native-existing", "name": "Native original", "turns": [],
+                      "segments": [], "memo": "existing notes"}],
+    })
+    write(old_settings, {
+        "version": 2, "llm": {"baseUrl": "https://other.example.invalid/v1", "model": "other"},
+        "ui": {"lang": "zh", "theme": "dark"},
+    })
+    snapshot = [path.read_bytes() for path in (old_book, old_settings)]
+    lock.unlink()
+    run_until(env, lambda: json.loads(new_book.read_bytes()).get("electronImported"), observed)
+    merged = json.loads(new_book.read_bytes())
+    assert merged["currentId"] == "native-existing"
+    assert len(merged["sessions"]) == 2
+    assert {entry["name"]: entry["memo"] for entry in merged["sessions"]} == {
+        "Native original": "existing notes", "迁移测试": "模拟摘要",
+    }
+    assert new_settings.read_bytes() == native_settings_bytes
+    assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
+
     isolated = root / "isolated-native"
     override = dict(env, MC_NATIVE_HOME=str(isolated))
     run_until(override, lambda: (isolated / "instance.lock").exists(), observed)
