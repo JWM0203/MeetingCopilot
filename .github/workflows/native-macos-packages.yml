@@ -1,6 +1,10 @@
 name: Build and verify native macOS packages
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-macos-packages.yml'
   push:
     branches: ['codex/release-native-*']
     paths:

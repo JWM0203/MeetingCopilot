@@ -29,15 +29,36 @@ jobs:
         run: cargo +1.95.0 clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Whisper language selection without weights
         run: python -B native/src/asr/test_whisper_language.py
-      - name: Test and check the portable file list
+      - name: Test and build the Windows release candidates
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
-        run: ./native/build-windows.ps1 -PortableOnly
-      - name: Smoke legacy migration from the extracted portable package
-        shell: pwsh
+        run: |
+          $nsis = @("${env:ProgramFiles(x86)}/NSIS/makensis.exe", "$env:ProgramFiles/NSIS/makensis.exe") |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $nsis) { throw 'NSIS executable missing on runner' }
+          ./native/build-windows.ps1 -MakeNSIS $nsis
+      - name: Smoke legacy migration from both Windows packages
         run: |
           $archive = @(Get-ChildItem release/native -Recurse -Filter 'MeetingCopilot-Native-*-win-x64.zip')
-          if ($archive.Count -ne 1) { throw 'Expected exactly one Windows portable archive' }
-          $directory = Join-Path $env:RUNNER_TEMP 'legacy-release-smoke'
-          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $directory
-          python -B native/test-legacy-startup.py (Join-Path $directory 'MeetingCopilot.exe')
+          $installer = @(Get-ChildItem release/native -Recurse -Filter 'MeetingCopilot-Native-*-win-x64-setup.exe')
+          if ($archive.Count -ne 1 -or $installer.Count -ne 1) { throw 'Expected portable and installer' }
+          $portable = Join-Path $env:RUNNER_TEMP 'legacy-release-portable'
+          $installed = Join-Path $env:RUNNER_TEMP 'legacy-release-installed'
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $portable
+          python -B native/test-legacy-startup.py (Join-Path $portable 'MeetingCopilot.exe')
+          if ($LASTEXITCODE) { throw 'Portable migration smoke failed' }
+          $result = Start-Process -FilePath $installer[0].FullName -ArgumentList "/S /SMOKE /D=$installed" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw 'Isolated install failed' }
+          $expected = (Get-FileHash -LiteralPath (Join-Path $portable 'MeetingCopilot.exe')).Hash
+          $actual = (Get-FileHash -LiteralPath (Join-Path $installed 'MeetingCopilot.exe')).Hash
+          if ($expected -ne $actual) { throw 'Installed executable differs from portable' }
+          python -B native/test-legacy-startup.py (Join-Path $installed 'MeetingCopilot.exe')
+          if ($LASTEXITCODE) { throw 'Installed migration smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-win-x64
+          path: |
+            release/native/*/*.zip
+            release/native/*/*-setup.exe
+            release/native/*/SHA256SUMS.txt
+          if-no-files-found: error
