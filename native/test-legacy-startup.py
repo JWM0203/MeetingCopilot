@@ -30,7 +30,10 @@ def launch(env, verify, observed, stderr):
                 )
                 return
             time.sleep(.15)
-        raise AssertionError(f"Packaged startup timed out; {observed()}")
+        stderr.seek(0)
+        keychain_status = [line.decode("ascii", "replace") for line in stderr.read().splitlines()
+                           if line.startswith(b"MeetingCopilot keychain ")]
+        raise AssertionError(f"Packaged startup timed out; {observed()}; {keychain_status}")
     finally:
         if proc.poll() is None:
             proc.terminate()
