@@ -10,18 +10,27 @@ import time
 EXE = Path(sys.argv[1]).resolve(strict=True)
 
 
-def run_until(env, verify):
-    proc = subprocess.Popen([str(EXE)], env=env, cwd=EXE.parent)
+def run_until(env, verify, observed):
+    with tempfile.TemporaryFile() as stderr:
+        launch(env, verify, observed, stderr)
+
+
+def launch(env, verify, observed, stderr):
+    proc = subprocess.Popen([str(EXE)], env=env, cwd=EXE.parent, stderr=stderr)
     try:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            assert proc.poll() is None, f"Native startup exited: {proc.returncode}"
+            assert proc.poll() is None, f"Native startup exited: {proc.returncode}; {observed()}"
             if verify():
                 time.sleep(2)
                 assert proc.poll() is None, "Native app exited after reading the profile"
+                stderr.seek(0)
+                assert b"Cannot read the local settings" not in stderr.read(), (
+                    "Native startup could not reopen protected settings"
+                )
                 return
             time.sleep(.15)
-        raise AssertionError("Packaged startup did not persist migrated data")
+        raise AssertionError(f"Packaged startup timed out; {observed()}")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -58,6 +67,11 @@ with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
     old_settings = legacy / "settings.json"
     new_book = native / "sessions.json"
     new_settings = native / settings_name
+    lock = native / "instance.lock"
+
+    def observed():
+        return f"lock={lock.exists()} history={new_book.exists()} settings={new_settings.exists()}"
+
     write(old_book, {
         "currentId": "electron-original",
         "sessions": [{
@@ -73,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
         "audio": {"micEnabled": True}, "rag": {"enabled": True, "rootPath": str(root / "unused")},
     })
     snapshot = [path.read_bytes() for path in (old_book, old_settings)]
-    run_until(env, lambda: new_book.is_file() and new_settings.is_file())
+    run_until(env, lambda: new_book.is_file() and new_settings.is_file(), observed)
     migrated = json.loads(new_book.read_text(encoding="utf-8"))
     assert migrated["electronImported"] and len(migrated["sessions"]) == 1
     (meeting,) = migrated["sessions"]
@@ -83,14 +97,13 @@ with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
     assert not meeting["rag"] and meeting["paths"] == ["fixture.md"]
     assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
     native_book_bytes, native_settings_bytes = [path.read_bytes() for path in (new_book, new_settings)]
-    lock = native / "instance.lock"
     lock.unlink()
-    run_until(env, lock.exists)
+    run_until(env, lock.exists, observed)
     assert new_book.read_bytes() == native_book_bytes, "Restart rewrote or duplicated history"
     assert new_settings.read_bytes() == native_settings_bytes, "Restart replaced native preferences"
     assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
     isolated = root / "isolated-native"
     override = dict(env, MC_NATIVE_HOME=str(isolated))
-    run_until(override, lambda: (isolated / "instance.lock").exists())
+    run_until(override, lambda: (isolated / "instance.lock").exists(), observed)
     assert not (isolated / "sessions.json").exists() and not (isolated / settings_name).exists()
     print("Packaged startup, restart and isolated profile checks passed")

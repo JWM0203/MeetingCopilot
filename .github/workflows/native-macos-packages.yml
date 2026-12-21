@@ -44,7 +44,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo test --release --locked --manifest-path native/Cargo.toml
           bash native/build-macos.sh
-      - name: Verify the extracted release and launch without permissions or network
+      - name: Verify the extracted release and launch without capture or provider access
         shell: bash
         run: |
           set -euo pipefail
@@ -58,7 +58,20 @@ jobs:
           for f in MacOS/MeetingCopilot Frameworks/libMeetingBridge.dylib; do
             lipo "$app/Contents/$f" -verify_arch "$MC_MAC_ARCH"
           done
-          python3 -B native/test-legacy-startup.py "$app/Contents/MacOS/MeetingCopilot"
+          # The hosted runner may not have an unlocked login keychain.
+          # Exercise the unmodified release binary with a disposable OS keychain;
+          # never seed a key, change ACLs, or use the in-memory test encryption path.
+          (
+            keychain="$RUNNER_TEMP/mc-legacy-smoke.keychain-db"
+            password="$(uuidgen)"
+            security create-keychain -p "$password" "$keychain"
+            trap 'security delete-keychain "$keychain"' EXIT
+            security list-keychains -d user -s "$keychain"
+            security default-keychain -d user -s "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            python3 -B native/test-legacy-startup.py "$app/Contents/MacOS/MeetingCopilot"
+            security find-generic-password -s com.jwm0203.MeetingCopilotNative -a profile-v1 "$keychain" >/dev/null
+          )
           open -n -W "$app" --args --demo --record "$RUNNER_TEMP/frames"
           python3 - <<'PY'
           import os, pathlib, struct
