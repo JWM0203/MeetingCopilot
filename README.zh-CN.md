@@ -234,7 +234,9 @@ Mac 版通过 Swift 连接菜单栏、钥匙串和 Core Audio。远程桌面中�
 
 ### 迁移与回退
 
-原生配置目录为 `%APPDATA%\MeetingCopilotNative`。从「设置 → 资料库 → 导入旧版会话副本」选择旧版的 `sessions.json`。密钥需重新填写，资料库目录和会议范围需重新选择。要回退，完整退出原生版后启动旧版即可。两边的新增会话不会自动同步。
+原生版 0.3.1 会自动查找同一台电脑上的 Electron 旧版数据（Windows：%APPDATA%/MeetingCopilot；macOS：~/Library/Application Support/MeetingCopilot），只复制一次可读的会话，保留原件和原生版已有会话。原生版未保存过设置时，也会导入支持的服务地址、模型、语言和外观偏好。已经用过原生版的用户，可在「设置 → 资料库 → 读取旧版兼容设置」预填，核对后保存。服务密钥需重新填写；设备权限和资料库访问不会自动迁移。
+
+旧数据在自定义目录时，用「设置 → 资料库 → 导入旧版会话副本」选取旧版的 sessions.json，不需要 Markdown。手动导入会创建新副本，同一文件不用重复导入。需要回退时，先退出原生版再打开旧版。两边的新增会话不会自动同步。
 
 详见[原生版本结构与验收条件](native/ARCHITECTURE.zh-CN.md)和[本轮实测、依赖与待验收项](docs/windows/native/VALIDATION.md)。已做本机扬声器与麦克风测试、同机 WebRTC 共享和独立桌面录屏。百炼流式识别、DeepSeek 翻译与回答、MiMo 视觉问答均通过短样例实测。跨设备会议、长时间双路采集和 MiMo 分段语音线上识别仍待验收。
 

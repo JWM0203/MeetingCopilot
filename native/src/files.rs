@@ -278,6 +278,22 @@ impl Desk {
             subtle(ui, p, t("请先选择文件夹。", "Choose a folder to begin."));
         }
         ui.separator();
+        if !self.demo && electron_home().is_some() {
+            if ui
+                .button(t("读取旧版兼容设置", "Load compatible Electron settings"))
+                .clicked()
+            {
+                self.import("legacy-settings");
+            }
+            subtle(
+                ui,
+                p,
+                t(
+                    "只预填兼容项，保存后生效。无法迁移的密钥请重新填写；不会启用旧版资料访问或录音。",
+                    "Compatible settings are staged until saved. Re-enter unavailable keys. This does not enable legacy library access or capture.",
+                ),
+            );
+        }
         if ui
             .button(t("导入旧版会话副本", "Import a sessions.json copy"))
             .clicked()

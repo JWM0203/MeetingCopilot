@@ -3,7 +3,7 @@ use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, RichText, Sense,
     Stroke, Ui, ViewportCommand as Cmd,
 };
-use meeting_copilot_native::{ai, asr, data::*, platform};
+use meeting_copilot_native::{ai, asr, data::*, legacy, platform};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 mod appearance;
 #[cfg(target_os = "macos")]
@@ -64,7 +64,7 @@ fn launch() -> Result<(), String> {
     } else {
         None
     };
-    let (cfg, book) = if demo {
+    let (mut cfg, mut book) = if demo {
         (Config::default(), Book::default())
     } else {
         (
@@ -74,6 +74,46 @@ fn launch() -> Result<(), String> {
                 .map_err(|_| "会话文件无法读取，已保留原数据。Cannot read the sessions file.")?,
         )
     };
+    let mut restored = 0;
+    let mut restore_failed = false;
+    let mut keys_to_reenter = 0;
+    let mut settings_restored = false;
+    if !demo {
+        if let Some(dir) = electron_home() {
+            let fresh_book = !home().join("sessions.json").try_exists().unwrap_or(true);
+            match legacy::merge_history(&dir, &book, fresh_book) {
+                Ok(Some((merged, count))) => {
+                    if merged.save().is_ok() {
+                        book = merged;
+                        restored = count;
+                    } else {
+                        restore_failed = true;
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => restore_failed = true,
+            }
+            if matches!(Config::exists(), Ok(false)) {
+                match legacy::read_settings(&dir, cfg.clone()) {
+                    Ok(Some((mut imported, review))) => {
+                        imported.pre_wizard = true;
+                        if imported.save().is_ok() {
+                            keys_to_reenter = review.keys_to_reenter;
+                            settings_restored = true;
+                            cfg = imported;
+                        } else {
+                            restore_failed = true;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => restore_failed = true,
+                }
+            }
+        }
+    }
+    if book.electron_imported && !cfg.setup && cfg.setup_step == 0 && cfg.plan.is_empty() {
+        cfg.pre_wizard = true;
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("MeetingCopilot")
         .with_inner_size([940., 560.])
@@ -102,7 +142,30 @@ fn launch() -> Result<(), String> {
         opts,
         Box::new(move |cc| {
             fonts(&cc.egui_ctx);
-            Ok(Box::new(Desk::new(cc, cfg, book, demo, record)))
+            let mut desk = Desk::new(cc, cfg, book, demo, record);
+            if restore_failed {
+                let msg = desk.t(
+                    "部分旧版数据未能恢复，原文件未改动。请在资料库查看导入选项。",
+                    "Some legacy data could not be restored. Originals are unchanged. See Files for import options.",
+                );
+                desk.note(msg);
+            } else if keys_to_reenter > 0 {
+                let msg = desk.t(
+                    "已恢复兼容数据，部分服务密钥需重新填写。",
+                    "Compatible data restored. Some provider keys must be entered again.",
+                );
+                desk.note(msg);
+            } else if restored > 0 {
+                desk.note(if desk.cfg.ui_en {
+                    format!("Restored {restored} legacy meetings. Originals are unchanged.")
+                } else {
+                    format!("已恢复 {restored} 个旧版会话，原文件未改动。")
+                });
+            } else if settings_restored {
+                let msg = desk.t("已恢复旧版兼容设置。", "Compatible Electron settings restored.");
+                desk.note(msg);
+            }
+            Ok(Box::new(desk))
         }),
     )
     .map_err(|e| e.to_string())

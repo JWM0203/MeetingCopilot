@@ -1,0 +1,96 @@
+"""Smoke the actual packaged app's normal startup on Windows/macOS; no providers."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+EXE = Path(sys.argv[1]).resolve(strict=True)
+
+
+def run_until(env, verify):
+    proc = subprocess.Popen([str(EXE)], env=env, cwd=EXE.parent)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            assert proc.poll() is None, f"Native startup exited: {proc.returncode}"
+            if verify():
+                time.sleep(2)
+                assert proc.poll() is None, "Native app exited after reading the profile"
+                return
+            time.sleep(.15)
+        raise AssertionError("Packaged startup did not persist migrated data")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+
+
+def write(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+with tempfile.TemporaryDirectory(prefix="mc-legacy-start-") as temporary:
+    root = Path(temporary)
+    env = dict(os.environ)
+    env.pop("MC_NATIVE_HOME", None)
+    if sys.platform == "win32":
+        base = root / "Roaming"
+        env["APPDATA"] = str(base)
+        env["LOCALAPPDATA"] = str(root / "Local")
+        settings_name = "settings.dpapi"
+    elif sys.platform == "darwin":
+        base = root / "Library/Application Support"
+        env["HOME"] = str(root)
+        settings_name = "settings.sealed"
+    else:
+        raise SystemExit("Requires a Windows or macOS packaged application")
+    legacy = base / "MeetingCopilot"
+    native = base / "MeetingCopilotNative"
+    legacy.mkdir(parents=True)
+    old_book = legacy / "sessions.json"
+    old_settings = legacy / "settings.json"
+    new_book = native / "sessions.json"
+    new_settings = native / settings_name
+    write(old_book, {
+        "currentId": "electron-original",
+        "sessions": [{
+            "id": "electron-original", "name": "迁移测试", "createdAt": 123,
+            "segments": [{"id": 3, "speaker": "me", "text": "模拟记录", "startTs": 0.5}],
+            "turns": [{"id": "old-turn", "kind": "free", "label": "问题", "text": "模拟回答", "status": "done"}],
+            "memo": "模拟摘要", "ragScope": {"enabled": True, "includePaths": ["fixture.md"]},
+        }],
+    })
+    write(old_settings, {
+        "version": 2, "llm": {"baseUrl": "https://example.invalid/v1", "model": "legacy-test"},
+        "ui": {"lang": "en", "theme": "light", "autoLaunch": True},
+        "audio": {"micEnabled": True}, "rag": {"enabled": True, "rootPath": str(root / "unused")},
+    })
+    snapshot = [path.read_bytes() for path in (old_book, old_settings)]
+    run_until(env, lambda: new_book.is_file() and new_settings.is_file())
+    migrated = json.loads(new_book.read_text(encoding="utf-8"))
+    assert migrated["electronImported"] and len(migrated["sessions"]) == 1
+    (meeting,) = migrated["sessions"]
+    assert meeting["id"] == migrated["currentId"] and meeting["id"] != "electron-original"
+    assert meeting["name"] == "迁移测试" and meeting["segments"][0]["text"] == "模拟记录"
+    assert meeting["turns"][0]["text"] == "模拟回答" and meeting["memo"] == "模拟摘要"
+    assert not meeting["rag"] and meeting["paths"] == ["fixture.md"]
+    assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
+    native_book_bytes, native_settings_bytes = [path.read_bytes() for path in (new_book, new_settings)]
+    lock = native / "instance.lock"
+    lock.unlink()
+    run_until(env, lock.exists)
+    assert new_book.read_bytes() == native_book_bytes, "Restart rewrote or duplicated history"
+    assert new_settings.read_bytes() == native_settings_bytes, "Restart replaced native preferences"
+    assert [path.read_bytes() for path in (old_book, old_settings)] == snapshot
+    isolated = root / "isolated-native"
+    override = dict(env, MC_NATIVE_HOME=str(isolated))
+    run_until(override, lambda: (isolated / "instance.lock").exists())
+    assert not (isolated / "sessions.json").exists() and not (isolated / settings_name).exists()
+    print("Packaged startup, restart and isolated profile checks passed")

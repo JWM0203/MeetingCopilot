@@ -54,6 +54,7 @@ jobs:
           for f in MacOS/MeetingCopilot Frameworks/libMeetingBridge.dylib; do
             lipo "$app/Contents/$f" -verify_arch "$MC_MAC_ARCH"
           done
+          python3 -B native/test-legacy-startup.py "$app/Contents/MacOS/MeetingCopilot"
           open -n -W "$app" --args --demo --record "$RUNNER_TEMP/frames"
           python3 - <<'PY'
           import os, pathlib, struct

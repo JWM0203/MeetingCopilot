@@ -18,15 +18,23 @@ pub fn uid() -> String {
     Uuid::new_v4().to_string()
 }
 pub fn home() -> PathBuf {
-    if let Some(dir) = env::var_os("MC_NATIVE_HOME") {
-        return PathBuf::from(dir);
-    }
+    env::var_os("MC_NATIVE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| profile_base().join("MeetingCopilotNative"))
+}
+fn profile_base() -> PathBuf {
     #[cfg(windows)]
     let base = PathBuf::from(env::var_os("APPDATA").expect("Windows profile required"));
     #[cfg(target_os = "macos")]
     let base = PathBuf::from(env::var_os("HOME").expect("macOS home required"))
         .join("Library/Application Support");
-    base.join("MeetingCopilotNative")
+    base
+}
+/// A custom or disposable Native profile must not discover a real user profile.
+pub fn electron_home() -> Option<PathBuf> {
+    env::var_os("MC_NATIVE_HOME")
+        .is_none()
+        .then(|| profile_base().join("MeetingCopilot"))
 }
 #[cfg(windows)]
 const SETTINGS_FILE: &str = "settings.dpapi";
@@ -393,6 +401,8 @@ impl Session {
 pub struct Book {
     pub sessions: Vec<Session>,
     pub current_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub electron_imported: bool,
 }
 impl Default for Book {
     fn default() -> Self {
@@ -400,6 +410,7 @@ impl Default for Book {
         Self {
             current_id: s.id.clone(),
             sessions: vec![s],
+            electron_imported: false,
         }
     }
 }
@@ -516,6 +527,7 @@ impl Book {
         Ok(Self {
             sessions,
             current_id,
+            electron_imported: raw["electronImported"] == true,
         })
     }
     /// Give imported copies independent identifiers. Retain the user's selection
@@ -626,6 +638,9 @@ impl Config {
                 "local" => self.python == other.python,
                 _ => self.python == other.python && self.local_model == other.local_model,
             }
+    }
+    pub fn exists() -> io::Result<bool> {
+        home().join(SETTINGS_FILE).try_exists()
     }
     pub fn load() -> io::Result<Self> {
         match fs::read(home().join(SETTINGS_FILE)) {

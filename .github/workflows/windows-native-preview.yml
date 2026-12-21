@@ -33,3 +33,11 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
         run: ./native/build-windows.ps1 -PortableOnly
+      - name: Smoke legacy migration from the extracted portable package
+        shell: pwsh
+        run: |
+          $archive = @(Get-ChildItem release/native -Recurse -Filter 'MeetingCopilot-Native-*-win-x64.zip')
+          if ($archive.Count -ne 1) { throw 'Expected exactly one Windows portable archive' }
+          $directory = Join-Path $env:RUNNER_TEMP 'legacy-release-smoke'
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $directory
+          python -B native/test-legacy-startup.py (Join-Path $directory 'MeetingCopilot.exe')
