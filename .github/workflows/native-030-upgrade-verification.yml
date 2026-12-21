@@ -1,0 +1,115 @@
+name: Check public macOS 0.3.0 upgrade
+on:
+  push:
+    branches: [codex/check-native-0.3.0-upgrade]
+    paths: ['.github/workflows/native-030-upgrade-verification.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  upgrade:
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            prior: 645f78ed18be08cbc55547b8a296c8cd1ee1e7bcf9dac71c2f7d564d519ff25c
+            candidate: 58e4abda14b92200c2aaaa59c30cf8fb86eea19b0c0e7bc4bc4e39b224f27df2
+          - os: macos-15-intel
+            arch: x64
+            prior: 324a23a43728b2bd74555e201bf19353a5b9e51d55040ef2bcef704121029509
+            candidate: 3f7dd6b749f174bd4d0fbbc2fc3604959463abd5b241c66f1ce5be2df70b1ab0
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos-${{ matrix.arch }}
+          run-id: 50783441091
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Upgrade the exact published app to the tested candidate with synthetic data
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          PRIOR_HASH: ${{ matrix.prior }}
+          NEXT_HASH: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          old="MeetingCopilot-Native-0.3.0-macos-$ARCH.zip"
+          new="candidate/MeetingCopilot-Native-0.3.1-macos-$ARCH.zip"
+          curl --proto '=https' --fail --silent --show-error -L "https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/$old" -o "$old"
+          printf '%s  %s\n' "$PRIOR_HASH" "$old" "$NEXT_HASH" "$new" | shasum -a 256 -c -
+          keychain="$RUNNER_TEMP/mc-upgrade.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          trap 'security delete-keychain "$keychain"' EXIT
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          python3 - "$old" "$new" <<'PY'
+          from pathlib import Path
+          import json, os, shutil, subprocess, sys, time
+          stage = Path(os.environ["RUNNER_TEMP"]) / "mc-upgrade-fixture"
+          stage.mkdir()
+          app = stage / "MeetingCopilot.app"
+          exe = app / "Contents/MacOS/MeetingCopilot"
+          home = Path.home() / "Library/Application Support"
+          native = home / "MeetingCopilotNative"
+          legacy = home / "MeetingCopilot"
+          assert not os.path.lexists(native) and not os.path.lexists(legacy)
+          assert "MC_NATIVE_HOME" not in os.environ
+          def install(zip_path):
+              subprocess.run(["ditto", "-x", "-k", zip_path, str(stage)], check=True)
+              subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
+          install(sys.argv[1])
+          # The old app's supported local import verifies that its own settings
+          # can be saved/reopened; these are noncredential placeholders, with no service checks.
+          fixture = {"text": {"url":"https://api.deepseek.com", "model":"deepseek-chat", "key":"smoke-placeholder"},
+                     "realtime":{"url":"wss://dashscope.aliyuncs.com/api-ws/v1/inference","model":"fun-asr-realtime","key":"smoke-placeholder"},
+                     "brief":True,"english":False}
+          subprocess.run([str(exe), "--import-meeting-providers"], input=json.dumps(fixture),
+                         text=True, check=True, timeout=45)
+          sealed = native / "settings.sealed"
+          before = sealed.read_bytes()
+          def write(path, payload):
+              path.write_text(json.dumps(payload), encoding="utf-8")
+          write(native / "sessions.json", {"currentId":"native-prior","sessions":[{"id":"native-prior","name":"Native 0.3.0","turns":[],"memo":"keep"}]})
+          legacy.mkdir()
+          source = legacy / "sessions.json"
+          write(source, {"currentId":"electron","sessions":[{"id":"electron","name":"Electron old","turns":[],"memo":"copy"}]})
+          prior_source = source.read_bytes()
+          shutil.rmtree(app)
+          install(sys.argv[2])
+          with (stage / "startup-stderr").open("w+b") as log:
+              proc = subprocess.Popen([str(exe)], stderr=log)
+              try:
+                  for _ in range(240):
+                      assert proc.poll() is None, "Candidate exited before migration"
+                      result = json.loads((native / "sessions.json").read_bytes())
+                      if result.get("electronImported"):
+                          break
+                      time.sleep(.2)
+                  else:
+                      log.seek(0)
+                      for line in log.read().splitlines():
+                          if line.startswith(b"MeetingCopilot keychain ") or b"Cannot read the local settings" in line:
+                              print(line.decode("ascii","replace"))
+                      raise AssertionError("Candidate did not finish automatic migration after reopening the old sealed profile")
+                  assert result["currentId"] == "native-prior"
+                  assert {s["name"]:s["memo"] for s in result["sessions"]} == {"Native 0.3.0":"keep","Electron old":"copy"}
+                  assert len(result["sessions"]) == 2
+                  assert sealed.read_bytes() == before
+                  assert source.read_bytes() == prior_source
+                  print("0.3.0 -> exact 0.3.1 candidate: old sealed config, active Native meeting and Electron copy verified.")
+              finally:
+                  if proc.poll() is None:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=8)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait(timeout=8)
+          PY
