@@ -109,7 +109,30 @@ pub fn stable_prefix(cfg: &Config, s: &Session) -> String {
     prompts::prefix(cfg, s)
 }
 pub fn warm_prefix(cfg: &Config, prefix: &str) {
-    if cfg.vision_mode || !cfg.text.ready() {
+    // Only the known legacy providers have a tested bounded cache warm-up.
+    // A custom endpoint may have a different paid-request or token policy.
+    let warm_supported = reqwest::Url::parse(cfg.text.url.trim())
+        .ok()
+        .is_some_and(|url| {
+            url.scheme() == "https"
+                && url.port().is_none()
+                && match url.host_str() {
+                    Some("api.deepseek.com") => matches!(
+                        cfg.text.model.trim(),
+                        "deepseek-flash"
+                            | "deepseek-chat"
+                            | "deepseek-v4-flash"
+                            | "deepseek-reasoner"
+                            | "deepseek-v4-pro"
+                    ),
+                    Some("api.xiaomimimo.com") => matches!(
+                        cfg.text.model.trim(),
+                        "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
+                    ),
+                    _ => false,
+                }
+        });
+    if cfg.vision_mode || !cfg.text.ready() || !warm_supported {
         return;
     }
     let messages = vec![message("system", prefix), message("user", "ok")];
@@ -134,7 +157,11 @@ pub fn probe(cfg: &Config, vision: bool) -> Result<String, String> {
             ]}),
         )
     } else {
-        (&cfg.text, Kind::TextTest, message("user", "ping"))
+        (
+            &cfg.text,
+            Kind::TextTest,
+            message("user", "Reply with one word: OK"),
+        )
     };
     let start = Instant::now();
     complete(

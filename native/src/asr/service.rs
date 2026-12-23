@@ -21,6 +21,12 @@ const TIMEOUT: &str = "TIMEOUT · 识别服务超时 · ASR service timed out";
 const REQUEST_ERROR: &str = "识别请求失败 · ASR request failed";
 
 pub(super) fn validate(ep: &Endpoint, realtime: bool) -> Result<(), String> {
+    if !matches!(
+        (realtime, ep.protocol.as_str()),
+        (_, "") | (true, "openai-realtime") | (false, "openai-audio")
+    ) {
+        return Err(help::CONFIG_ERROR.message());
+    }
     let u = Url::parse(ep.url.trim()).map_err(|_| URL_ERROR)?;
     let loopback = matches!(u.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
     let (secure, plain) = if realtime {
@@ -29,13 +35,17 @@ pub(super) fn validate(ep: &Endpoint, realtime: bool) -> Result<(), String> {
         ("https", "http")
     };
     if !(u.scheme() == secure || loopback && u.scheme() == plain)
+        || u.host_str().is_none()
         || !u.username().is_empty()
         || u.password().is_some()
         || u.fragment().is_some()
     {
         return Err(URL_ERROR.into());
     }
-    if ep.model.trim().is_empty() || (!loopback && ep.key.trim().is_empty()) {
+    if ep.model.trim().is_empty()
+        || ep.model.chars().any(char::is_control)
+        || (!loopback && ep.key.trim().is_empty())
+    {
         return Err(help::CONFIG_ERROR.message());
     }
     Ok(())
@@ -84,30 +94,61 @@ impl Cloud {
         Ok(())
     }
     fn send(&self, audio: &[u8], language: &str) -> Result<String, String> {
-        let base = self.endpoint.url.trim().trim_end_matches('/');
-        let url = if base.ends_with("/chat/completions") {
-            base.to_owned()
+        let multipart = self.endpoint.protocol == "openai-audio";
+        let path = if multipart {
+            "/audio/transcriptions"
         } else {
-            format!("{base}/chat/completions")
+            "/chat/completions"
+        };
+        let mut url = Url::parse(self.endpoint.url.trim()).map_err(|_| URL_ERROR)?;
+        let base = url.path().trim_end_matches('/');
+        if !base.ends_with(path) {
+            url.set_path(&format!("{base}{path}"));
+        }
+        let model = self.endpoint.model.trim();
+        let language_field = match (url.host_str(), url.port(), model) {
+            (Some("api.groq.com"), None, _) => Some("language"),
+            (Some("api.openai.com"), None, "gpt-transcribe") => Some("languages[]"),
+            (
+                Some("api.openai.com"),
+                None,
+                "whisper-1" | "gpt-4o-transcribe" | "gpt-4o-mini-transcribe",
+            ) => Some("language"),
+            _ => None,
         };
         let mut request = self.client.post(url);
         let key = self.endpoint.key.trim();
         if !key.is_empty() {
             request = request.bearer_auth(key)
         }
-        let model = self.endpoint.model.trim();
-        let mut body = json!({
-            "model":model,"stream":false,
-            "messages":[{"role":"user","content":[{"type":"input_audio",
-                "input_audio":{"data":STANDARD.encode(audio),"format":"wav"}}]}]
-        });
-        // MiMo's optional language setting is on the request, not the
-        // input_audio part. Keep custom OpenAI-compatible requests portable.
-        if model == "mimo-v2.5-asr" {
-            body["asr_options"] = json!({"language":super::language(language).unwrap_or("auto")});
+        if multipart {
+            let boundary = format!("meetingcopilot-{}", uid());
+            let body = audio_form(
+                &boundary,
+                model,
+                audio,
+                language_field.zip(super::language(language)),
+            );
+            request = request
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(body);
+        } else {
+            let mut body = json!({
+                "model":model,"stream":false,
+                "messages":[{"role":"user","content":[{"type":"input_audio",
+                    "input_audio":{"data":STANDARD.encode(audio),"format":"wav"}}]}]
+            });
+            // Preserve the historical MiMo audio protocol.
+            if model == "mimo-v2.5-asr" {
+                body["asr_options"] =
+                    json!({"language":super::language(language).unwrap_or("auto")});
+            }
+            request = request.json(&body);
         }
         let response = request
-            .json(&body)
             .send()
             .map_err(|e| help::network(&e, !self.endpoint.proxy.trim().is_empty()))?;
         let status = response.status();
@@ -125,11 +166,32 @@ impl Cloud {
                 .unwrap_or(help::PROVIDER_ERROR)
                 .message());
         }
-        reply["choices"][0]["message"]["content"]
+        let transcript = if multipart {
+            &reply["text"]
+        } else {
+            &reply["choices"][0]["message"]["content"]
+        };
+        transcript
             .as_str()
             .map(|s| s.trim().to_owned())
             .ok_or_else(|| "识别响应格式错误 · Invalid ASR response".into())
     }
+}
+
+// Required fields only, for portability across OpenAI, Groq, SiliconFlow
+// and other audio-transcriptions servers. No filesystem upload or temp file.
+fn audio_form(boundary: &str, model: &str, wav: &[u8], language: Option<(&str, &str)>) -> Vec<u8> {
+    let mut out = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n"
+    )
+    .into_bytes();
+    if let Some((field, lang)) = language {
+        out.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{lang}\r\n").as_bytes());
+    }
+    out.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    out.extend(wav);
+    out.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
 }
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -203,6 +265,12 @@ struct Task {
     silence: usize,
     pad_nano: bool,
     last_input: Instant,
+    openai: bool,
+    resample: Resample24,
+    item: Option<String>,
+    partial: String,
+    early_final: Option<(String, String)>,
+    committed: bool,
 }
 impl Task {
     fn open(
@@ -219,11 +287,24 @@ impl Task {
         if let Some(lang) = super::language(lang) {
             parameters["language_hints"] = json!([lang]);
         }
-        let request = json!({
-            "header":{"action":"run-task","task_id":id,"streaming":"duplex"},
-            "payload":{"task_group":"audio","task":"asr","function":"recognition",
-                       "model":ep.model.trim(),"parameters":parameters,"input":{}}
-        });
+        let openai = ep.protocol == "openai-realtime";
+        let request = if openai {
+            let mut transcription = json!({"model":ep.model.trim()});
+            if matches!(ep.model.trim(), "gpt-live-transcribe" | "gpt-transcribe") {
+                if let Some(lang) = super::language(lang) {
+                    transcription["languages"] = json!([lang]);
+                }
+            }
+            json!({"type":"session.update","session":{"type":"transcription",
+                "audio":{"input":{"format":{"type":"audio/pcm","rate":24000},
+                "transcription":transcription,"turn_detection":null}}}})
+        } else {
+            json!({
+                "header":{"action":"run-task","task_id":id,"streaming":"duplex"},
+                "payload":{"task_group":"audio","task":"asr","function":"recognition",
+                           "model":ep.model.trim(),"parameters":parameters,"input":{}}
+            })
+        };
         socket
             .send(Message::text(request.to_string()))
             .map_err(|_| WS_ERROR)?;
@@ -238,8 +319,21 @@ impl Task {
             samples: 0,
             silence: 0,
             last_input: Instant::now(),
+            openai,
+            resample: Resample24::default(),
+            item: None,
+            partial: String::new(),
+            early_final: None,
+            committed: false,
         };
-        task.wait("task-started", events)?;
+        task.wait(
+            if openai {
+                "session.updated"
+            } else {
+                "task-started"
+            },
+            events,
+        )?;
         task.timeout(1)?;
         Ok(task)
     }
@@ -255,8 +349,10 @@ impl Task {
     fn wait(&mut self, event: &str, events: &Events) -> Result<(), String> {
         self.timeout(200)?;
         // Final decoding shares the local CPU/GPU across both channels.
-        let seconds = if event == "task-started" {
+        let seconds = if matches!(event, "task-started" | "session.updated") {
             10
+        } else if self.openai {
+            20
         } else if self.local {
             60
         } else {
@@ -285,6 +381,9 @@ impl Task {
         };
         let reply: Value =
             serde_json::from_str(&frame).map_err(|_| "无效识别响应 · Invalid ASR message")?;
+        if self.openai {
+            return self.read_openai(&reply, events);
+        }
         let header = &reply["header"];
         if header["task_id"]
             .as_str()
@@ -326,15 +425,98 @@ impl Task {
         }
         Ok(Some(event.to_owned()))
     }
+    fn read_openai(&mut self, reply: &Value, events: &Events) -> Result<Option<String>, String> {
+        let event = reply["type"].as_str().unwrap_or_default();
+        match event {
+            "error" | "conversation.item.input_audio_transcription.failed" => {
+                return Err(help::provider(&reply["error"])
+                    .unwrap_or(help::PROVIDER_ERROR)
+                    .message())
+            }
+            "input_audio_buffer.committed" if self.committed => {
+                let item = reply["item_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or(REQUEST_ERROR)?;
+                self.item = Some(item.to_owned());
+                if let Some((id, text)) = self.early_final.take() {
+                    if id == item {
+                        self.emit_openai(true, &text, events);
+                        return Ok(Some("transcription-completed".into()));
+                    }
+                }
+            }
+            "conversation.item.input_audio_transcription.delta" => {
+                let id = reply["item_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or(REQUEST_ERROR)?;
+                if self.item.as_deref().is_none_or(|seen| seen == id) {
+                    if let Some(delta) = reply["delta"].as_str() {
+                        self.partial.push_str(delta);
+                        if self.partial.len() > 1 << 20 {
+                            return Err(REQUEST_ERROR.into());
+                        }
+                        self.emit_openai(false, &self.partial, events);
+                    }
+                }
+            }
+            "conversation.item.input_audio_transcription.completed" if self.committed => {
+                let id = reply["item_id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or(REQUEST_ERROR)?;
+                let text = reply["transcript"].as_str().ok_or(REQUEST_ERROR)?;
+                if self.item.as_deref() == Some(id) {
+                    self.emit_openai(true, text, events);
+                    return Ok(Some("transcription-completed".into()));
+                } else if self.item.is_none() {
+                    self.early_final = Some((id.to_owned(), text.to_owned()));
+                }
+            }
+            _ => {}
+        }
+        Ok(Some(event.to_owned()))
+    }
+
+    fn emit_openai(&self, finalized: bool, text: &str, events: &Events) {
+        let end = self.epoch.saturating_add(self.samples / 16);
+        events.text(
+            finalized,
+            text,
+            self.epoch,
+            end,
+            now().saturating_sub(end.max(self.opened)),
+        );
+    }
+
+    fn send_audio24(&mut self, audio: &[f32], flush: bool) -> Result<(), String> {
+        let values = self.resample.push(audio, flush);
+        if !values.is_empty() {
+            let message =
+                json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(pcm16(&values))});
+            self.socket
+                .send(Message::text(message.to_string()))
+                .map_err(|_| WS_ERROR)?;
+        }
+        Ok(())
+    }
+
     fn write_pending(&mut self) -> Result<(), String> {
         if self.pending.is_empty() {
             return Ok(());
         }
-        self.socket
-            .send(Message::binary(pcm16(&self.pending)))
-            .map_err(|_| WS_ERROR)?;
-        self.samples += self.pending.len() as u64;
-        self.pending.clear();
+        if self.openai {
+            let pending = std::mem::take(&mut self.pending);
+            self.send_audio24(&pending, false)?;
+            self.samples += pending.len() as u64;
+        } else {
+            self.socket
+                .send(Message::binary(pcm16(&self.pending)))
+                .map_err(|_| WS_ERROR)?;
+            self.samples += self.pending.len() as u64;
+            self.pending.clear();
+        }
         Ok(())
     }
     fn push(&mut self, frame: &[f32], active: bool, events: &Events) -> Result<(), String> {
@@ -374,6 +556,23 @@ impl Task {
         }
         self.write_pending()?;
         self.samples = unpadded;
+        if self.openai {
+            self.send_audio24(&[], true)?;
+            // The protocol requires a nonempty, >=100ms buffered turn.
+            if self.samples < 1600 {
+                let _ = self.socket.close(None);
+                return Ok(());
+            }
+            self.committed = true;
+            self.socket
+                .send(Message::text(
+                    json!({"type":"input_audio_buffer.commit"}).to_string(),
+                ))
+                .map_err(|_| WS_ERROR)?;
+            self.wait("transcription-completed", events)?;
+            let _ = self.socket.close(None);
+            return Ok(());
+        }
         let finish = json!({"header":{"action":"finish-task","task_id":self.id,"streaming":"duplex"},"payload":{"input":{}}});
         self.socket
             .send(Message::text(finish.to_string()))
@@ -381,6 +580,42 @@ impl Task {
         self.wait("task-finished", events)?;
         let _ = self.socket.close(None);
         Ok(())
+    }
+}
+
+// 16 kHz to 24 kHz, continuous 3:2 linear interpolation. Time is measured
+// in 48 kHz ticks so chunks and odd sample counts cannot accumulate drift.
+#[derive(Default)]
+struct Resample24 {
+    prev: Option<f32>,
+    next: u8,
+}
+impl Resample24 {
+    fn push(&mut self, audio: &[f32], flush: bool) -> Vec<f32> {
+        let mut out = Vec::with_capacity(audio.len() * 3 / 2 + 3);
+        for &v in audio {
+            if let Some(a) = self.prev {
+                while self.next <= 3 {
+                    out.push(a + (v - a) * (f32::from(self.next) / 3.));
+                    self.next += 2;
+                }
+                self.next -= 3;
+            } else {
+                out.push(v);
+                self.next = 2;
+            }
+            self.prev = Some(v);
+        }
+        if flush {
+            if let Some(v) = self.prev.take() {
+                while self.next < 3 {
+                    out.push(v);
+                    self.next += 2;
+                }
+            }
+            self.next = 0;
+        }
+        out
     }
 }
 
@@ -403,7 +638,11 @@ impl Realtime {
     }
     pub fn probe(&self, events: &Events) -> Result<(), String> {
         let mut task = Task::open(&self.ep, &self.lang, now(), false, events)?;
-        // task-started verifies model and credentials without sending audio.
+        // Handshake verifies model and credentials. Use Test speech for content.
+        if task.openai {
+            let _ = task.socket.close(None);
+            return Ok(());
+        }
         let finish = json!({"header":{"action":"finish-task","task_id":task.id,"streaming":"duplex"},"payload":{"input":{}}});
         let _ = task.socket.send(Message::text(finish.to_string()));
         let _ = task.socket.close(None);
@@ -442,7 +681,9 @@ impl Realtime {
         }
         let task = self.task.as_mut().unwrap();
         task.push(frame, active, events)?;
-        if task.silence >= 160_000 {
+        if task.silence >= 160_000
+            || (task.openai && (task.silence >= 8000 || task.samples >= 480_000))
+        {
             self.flush(events)?;
             events.emit(json!({"kind":"asrWaiting"}));
         }
@@ -453,5 +694,199 @@ impl Realtime {
             task.finish(events)?
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+    };
+
+    fn listener() -> (TcpListener, String) {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = socket.local_addr().unwrap().to_string();
+        (socket, address)
+    }
+    fn accept(listener: TcpListener) -> TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let sock = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => panic!("Mock accept: {e}"),
+            }
+        };
+        sock.set_nonblocking(false).unwrap();
+        sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        sock.set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        sock
+    }
+
+    #[test]
+    fn standard_audio_multipart_wire_contract() {
+        let (listener, addr) = listener();
+        let worker = thread::spawn(move || {
+            let mut r = BufReader::new(accept(listener));
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                assert_ne!(r.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let headers = head.to_ascii_lowercase();
+            assert!(headers.contains("post /v1/audio/transcriptions http/1.1"));
+            assert!(headers.contains("authorization: bearer fake-key"));
+            let boundary = head
+                .lines()
+                .find_map(|s| s.split_once("boundary=").map(|(_, b)| b))
+                .unwrap();
+            assert!(headers.contains("multipart/form-data"));
+            let len = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length: "))
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            let mut bytes = vec![0; len];
+            r.read_exact(&mut bytes).unwrap();
+            assert!(bytes.windows(4).any(|x| x == b"RIFF"));
+            assert!(bytes.windows(10).any(|x| x == b"speech.wav"));
+            assert!(bytes.windows(10).any(|x| x == b"model-test"));
+            assert!(bytes.ends_with(format!("--{boundary}--\r\n").as_bytes()));
+            let reply = r#"{"text":"验证成功"}"#;
+            write!(r.get_mut(), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply).unwrap();
+        });
+        let mut ep = Endpoint::at(
+            &format!("http://{addr}/v1/audio/transcriptions"),
+            "model-test",
+        );
+        ep.protocol = "openai-audio".into();
+        ep.key = "fake-key".into();
+        assert_eq!(
+            Cloud::new(ep)
+                .unwrap()
+                .transcribe(&[0.1; 320], "auto")
+                .unwrap(),
+            "验证成功"
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn realtime_openai_protocol_deltas_and_verified_final() {
+        let (listener, addr) = listener();
+        let worker = thread::spawn(move || {
+            let mut ws = tungstenite::accept(accept(listener)).unwrap();
+            let update: Value =
+                serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(update["type"], "session.update");
+            assert_eq!(update["session"]["audio"]["input"]["format"]["rate"], 24000);
+            assert_eq!(
+                update["session"]["audio"]["input"]["transcription"]["model"],
+                "gpt-live-transcribe"
+            );
+            assert_eq!(
+                update["session"]["audio"]["input"]["transcription"]["languages"],
+                json!(["zh"])
+            );
+            assert!(update["session"]["audio"]["input"]["turn_detection"].is_null());
+            let send = |ws: &mut WebSocket<TcpStream>, val: Value| {
+                ws.send(Message::text(val.to_string())).unwrap()
+            };
+            send(&mut ws, json!({"type":"session.updated"}));
+            let mut total = 0;
+            loop {
+                let msg = ws.read().unwrap();
+                let v: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
+                if v["type"] == "input_audio_buffer.commit" {
+                    break;
+                }
+                assert_eq!(v["type"], "input_audio_buffer.append");
+                total += STANDARD.decode(v["audio"].as_str().unwrap()).unwrap().len();
+                if total == 4798 {
+                    send(
+                        &mut ws,
+                        json!({"type":"conversation.item.input_audio_transcription.delta","item_id":"one","delta":"暂"}),
+                    );
+                    send(
+                        &mut ws,
+                        json!({"type":"conversation.item.input_audio_transcription.delta","item_id":"one","delta":"定"}),
+                    );
+                }
+            }
+            assert_eq!(total, 9600);
+            send(
+                &mut ws,
+                json!({"type":"input_audio_buffer.committed","item_id":"one"}),
+            );
+            send(
+                &mut ws,
+                json!({"type":"conversation.item.input_audio_transcription.completed","item_id":"other","transcript":"not ours"}),
+            );
+            send(
+                &mut ws,
+                json!({"type":"conversation.item.input_audio_transcription.completed","item_id":"one","transcript":"最终结果"}),
+            );
+        });
+        let mut ep = Endpoint::at(
+            &format!("ws://{addr}/v1/realtime?intent=transcription"),
+            "gpt-live-transcribe",
+        );
+        ep.protocol = "openai-realtime".into();
+        ep.key = "fake-key".into();
+        let (send, recv) = mpsc::channel();
+        let events = Events { me: false, send };
+        let mut task = Task::open(&ep, "zh", now(), false, &events).unwrap();
+        task.push(&[0.3; 1600], true, &events).unwrap();
+        task.push(&[0.3; 1600], true, &events).unwrap();
+        task.finish(&events).unwrap();
+        worker.join().unwrap();
+        let got: Vec<Value> = recv.try_iter().collect();
+        assert!(got
+            .iter()
+            .any(|v| v["kind"] == "partial" && v["text"] == "暂定"));
+        let final_texts: Vec<_> = got
+            .iter()
+            .filter(|v| v["kind"] == "segment")
+            .map(|v| v["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(final_texts, ["最终结果"]);
+    }
+
+    #[test]
+    fn resample_24khz_retains_odd_chunk_phase() {
+        let mut resample = Resample24::default();
+        let mut out = resample.push(&[0.1; 1599], false);
+        out.extend(resample.push(&[0.1; 14401], false));
+        out.extend(resample.push(&[], true));
+        assert_eq!(out.len(), 24000);
+        assert!(out.iter().all(|x| (*x - 0.1).abs() < 0.00001));
+        assert!(resample.prev.is_none());
+        let mut resample = Resample24::default();
+        let values = resample.push(&[0., 3., 6.], true);
+        assert_eq!(values, [0., 2., 4., 6., 6.]);
+    }
+
+    #[test]
+    fn protocols_do_not_cross() {
+        let mut ep = Endpoint::at("https://example.invalid/v1", "sample");
+        ep.key = "dummy".into();
+        ep.protocol = "openai-realtime".into();
+        assert!(validate(&ep, false).is_err());
+        ep.url = "wss://example.invalid/v1".into();
+        ep.protocol = "openai-audio".into();
+        assert!(validate(&ep, true).is_err());
     }
 }

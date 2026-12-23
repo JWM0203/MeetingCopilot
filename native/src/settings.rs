@@ -143,63 +143,146 @@ fn options<T: Copy + PartialEq>(
         }
     })
 }
-const TEXT_PRESETS: &[(&str, &str, &str)] = &[
+const TEXT_PRESETS: &[Preset] = &[
     (
         "DeepSeek Flash",
         "https://api.deepseek.com/v1",
         "deepseek-flash",
+        "",
     ),
     (
         "DeepSeek V4 Flash",
         "https://api.deepseek.com/v1",
         "deepseek-v4-flash",
+        "",
     ),
     (
         "DeepSeek V4 Pro",
         "https://api.deepseek.com/v1",
         "deepseek-v4-pro",
+        "",
     ),
     (
         "MiMo V2.6 Pro",
         "https://api.xiaomimimo.com/v1",
         "mimo-v2.6-pro",
+        "",
+    ),
+    (
+        "Qwen Flash (Alibaba)",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "qwen-flash",
+        "",
+    ),
+    (
+        "Qwen Plus (Alibaba)",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "qwen-plus",
+        "",
+    ),
+    (
+        "OpenAI GPT-6 Luna",
+        "https://api.openai.com/v1",
+        "gpt-6-luna",
+        "",
+    ),
+    (
+        "Gemini Helium",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-helium",
+        "",
+    ),
+    (
+        "SiliconFlow DeepSeek",
+        "https://api.siliconflow.cn/v1",
+        "deepseek-ai/DeepSeek-V4-Flash",
+        "",
     ),
 ];
-const VISION_PRESETS: &[(&str, &str, &str)] = &[
+const VISION_PRESETS: &[Preset] = &[
     (
         "MiMo V2.6 Flash",
         "https://api.xiaomimimo.com/v1",
         "mimo-v2.6-flash",
+        "",
     ),
     (
         "Gemini Flash",
         "https://generativelanguage.googleapis.com/v1beta/openai",
         "gemini-2.5-flash",
+        "",
+    ),
+    (
+        "Qwen3 VL Plus (Alibaba)",
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "qwen3-vl-plus",
+        "",
+    ),
+    (
+        "OpenAI GPT-6 Luna",
+        "https://api.openai.com/v1",
+        "gpt-6-luna",
+        "",
+    ),
+    (
+        "Gemini Helium",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "gemini-helium",
+        "",
     ),
 ];
-const REALTIME_PRESETS: &[(&str, &str, &str)] = &[
+const REALTIME_PRESETS: &[Preset] = &[
     (
         "fun-asr-realtime",
         "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
         "fun-asr-realtime",
+        "",
     ),
     (
         "paraformer-realtime-v2",
         "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
         "paraformer-realtime-v2",
+        "",
+    ),
+    (
+        "OpenAI Live Transcribe",
+        "wss://api.openai.com/v1/realtime?intent=transcription",
+        "gpt-live-transcribe",
+        "openai-realtime",
     ),
 ];
-const SEGMENT_PRESETS: &[(&str, &str, &str)] = &[(
-    "MiMo ASR · Beta",
-    "https://api.xiaomimimo.com/v1",
-    "mimo-v2.5-asr",
-)];
-type Preset = (&'static str, &'static str, &'static str);
+const SEGMENT_PRESETS: &[Preset] = &[
+    (
+        "MiMo ASR · Beta",
+        "https://api.xiaomimimo.com/v1",
+        "mimo-v2.5-asr",
+        "",
+    ),
+    (
+        "OpenAI Transcribe",
+        "https://api.openai.com/v1",
+        "gpt-transcribe",
+        "openai-audio",
+    ),
+    (
+        "Groq Whisper Turbo",
+        "https://api.groq.com/openai/v1",
+        "whisper-large-v3-turbo",
+        "openai-audio",
+    ),
+    (
+        "SiliconFlow SenseVoice",
+        "https://api.siliconflow.cn/v1",
+        "FunAudioLLM/SenseVoiceSmall",
+        "openai-audio",
+    ),
+];
+type Preset = (&'static str, &'static str, &'static str, &'static str);
 fn preset(ep: &Endpoint, list: &[Preset]) -> Option<Preset> {
     let base = ep.url.trim().trim_end_matches('/');
-    list.iter()
-        .copied()
-        .find(|(_, url, model)| base.eq_ignore_ascii_case(url) && ep.model == *model)
+    list.iter().copied().find(|(_, url, model, protocol)| {
+        base.eq_ignore_ascii_case(url) && ep.model == *model && ep.protocol == *protocol
+    })
 }
 
 pub(crate) fn service_name(cfg: &Config, slot: usize, en: bool) -> &'static str {
@@ -237,13 +320,14 @@ fn endpoint(
             .width(ui.available_width().min(206.))
             .truncate()
             .show_ui(ui, |ui| {
-                for (opt, url, model) in list {
+                for (opt, url, model, protocol) in list {
                     if ui.selectable_label(*opt == name, *opt).clicked() {
                         if ep.url != *url {
                             ep.key.clear()
                         }
                         ep.url = url.to_string();
-                        ep.model = model.to_string()
+                        ep.model = model.to_string();
+                        ep.protocol = (*protocol).into();
                     }
                 }
                 if ui
@@ -262,6 +346,43 @@ fn endpoint(
     if demo {
         return false;
     }
+    let realtime = list
+        .first()
+        .is_some_and(|(_, url, _, _)| url.starts_with("wss:"));
+    let segment = list
+        .iter()
+        .any(|(_, _, _, protocol)| *protocol == "openai-audio");
+    if realtime || segment {
+        let (legacy, modern, legacy_name, modern_name) = if realtime {
+            (
+                "",
+                "openai-realtime",
+                "DashScope WebSocket",
+                "OpenAI Realtime",
+            )
+        } else {
+            (
+                "",
+                "openai-audio",
+                "Chat Completions audio (MiMo)",
+                "OpenAI Audio Transcriptions",
+            )
+        };
+        row(ui, p, label(en, "接口协议", "Protocol"), |ui| {
+            egui::ComboBox::from_id_salt("wire_protocol")
+                .selected_text(if ep.protocol == modern {
+                    modern_name
+                } else {
+                    legacy_name
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut ep.protocol, legacy.to_owned(), legacy_name);
+                    ui.selectable_value(&mut ep.protocol, modern.to_owned(), modern_name);
+                });
+        });
+    } else {
+        subtle(ui, p, "OpenAI Chat Completions");
+    }
     let url = ep.url.clone();
     edit(ui, p, "URL", &mut ep.url, false);
     if ep.url != url {
@@ -273,12 +394,16 @@ fn endpoint(
         edit(ui, p, label(en, "独立代理", "Proxy"), &mut ep.proxy, false)
     }
     let mut test = false;
-    let selected = preset(ep, list).map(|(_, url, model)| (url, model));
+    let selected = preset(ep, list).map(|(_, url, model, _)| (url, model));
     ui.horizontal_wrapped(|ui| {
         test = ui
             .add_enabled(
                 !busy,
-                egui::Button::new(label(en, "测试连接", "Test connection")),
+                egui::Button::new(if segment || realtime {
+                    label(en, "试转写", "Test speech")
+                } else {
+                    label(en, "测试模型", "Test model")
+                }),
             )
             .clicked();
         if !ep.key.is_empty() && ui.button(label(en, "清除密钥", "Clear key")).clicked() {
@@ -291,14 +416,11 @@ fn endpoint(
         {
             ep.key.clone_from(&saved.key);
         }
-        if let Some(site) = selected.and_then(|(url, _)| crate::setup::key_page(url)) {
+        if let Some(site) = crate::setup::key_page(ep.url.trim().trim_end_matches('/')) {
             ui.hyperlink_to(label(en, "申请密钥", "Get key"), site);
         }
     });
-    let realtime = list
-        .first()
-        .is_some_and(|(_, url, _)| url.starts_with("wss:"));
-    crate::setup::field_help(ui, p, en, selected, realtime);
+    crate::setup::field_help(ui, p, en, selected, realtime, &ep.protocol, segment);
     test
 }
 impl Desk {
@@ -1135,9 +1257,10 @@ impl Desk {
             let cloud = self.draft.backend.starts_with("cloud");
             let enabled = !self.probe_busy;
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(enabled, egui::Button::new(t("试转写", "Test speech")))
-                    .clicked()
+                if !cloud
+                    && ui
+                        .add_enabled(enabled, egui::Button::new(t("试转写", "Test speech")))
+                        .clicked()
                 {
                     self.test_speech(ui);
                 }
@@ -1201,7 +1324,7 @@ impl Desk {
                     &self.cfg.realtime,
                     (false, self.demo, self.probe_busy),
                 ) {
-                    self.test_connection(ui, 0)
+                    self.test_speech(ui)
                 }
             }
             _ => {
@@ -1214,7 +1337,7 @@ impl Desk {
                     &self.cfg.segment,
                     (false, self.demo, self.probe_busy),
                 ) {
-                    self.test_connection(ui, 0)
+                    self.test_speech(ui)
                 }
             }
         }
@@ -1375,11 +1498,57 @@ mod catalog_tests {
             ("asr-realtime", REALTIME_PRESETS),
             ("asr-segment", SEGMENT_PRESETS),
         ] {
-            for &(_, url, model) in choices {
+            for &(_, url, model, _) in choices {
                 assert!(crate::setup::key_page(url).is_some());
                 actual.insert((role, url, model));
             }
         }
-        assert_eq!(expected, actual);
+        assert!(
+            expected.is_subset(&actual),
+            "Legacy endpoints must remain available"
+        );
+        for (role, url, model) in [
+            (
+                "vision",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "qwen3-vl-plus",
+            ),
+            ("text-llm", "https://api.openai.com/v1", "gpt-6-luna"),
+            ("asr-segment", "https://api.openai.com/v1", "gpt-transcribe"),
+            (
+                "asr-segment",
+                "https://api.siliconflow.cn/v1",
+                "FunAudioLLM/SenseVoiceSmall",
+            ),
+            (
+                "asr-realtime",
+                "wss://api.openai.com/v1/realtime?intent=transcription",
+                "gpt-live-transcribe",
+            ),
+        ] {
+            assert!(actual.contains(&(role, url, model)));
+        }
+    }
+    #[test]
+    fn asr_protocol_is_a_saved_route_not_inferred_from_host_or_model() {
+        let mut cfg = Config::default();
+        cfg.segment = Endpoint::at("https://api.openai.com/v1", "gpt-transcribe");
+        assert_eq!(service_name(&cfg, 0, true), "Custom");
+        let old = cfg.clone();
+        cfg.segment.protocol = "openai-audio".into();
+        assert_eq!(service_name(&cfg, 0, true), "OpenAI Transcribe");
+        assert!(!cfg.same_test(&old, 0));
+        cfg.backend = "cloud".into();
+        let mut prior = old;
+        prior.backend = "cloud".into();
+        assert!(!cfg.same_asr_route(&prior));
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["segment"]["protocol"], "openai-audio");
+        let old: Endpoint = serde_json::from_value(
+            serde_json::json!({"url":"https://api.xiaomimimo.com/v1","model":"mimo-v2.5-asr"}),
+        )
+        .unwrap();
+        assert!(old.protocol.is_empty());
+        assert!(preset(&old, SEGMENT_PRESETS).is_some());
     }
 }
