@@ -96,10 +96,11 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
             if kind == Kind::Memo {
                 body["max_tokens"] = json!(700);
             }
-        } else if official && url.host_str() == Some("api.openai.com") {
-            if matches!(kind, Kind::TextTest | Kind::Warm | Kind::Memo) {
-                body["max_completion_tokens"] = json!(if kind == Kind::Memo { 700 } else { 256 });
-            }
+        } else if official
+            && url.host_str() == Some("api.openai.com")
+            && matches!(kind, Kind::TextTest | Kind::Warm | Kind::Memo)
+        {
+            body["max_completion_tokens"] = json!(if kind == Kind::Memo { 700 } else { 256 });
         }
         if mimo && translating {
             body["thinking"] = json!({"type":"disabled"});
