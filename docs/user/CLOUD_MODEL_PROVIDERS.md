@@ -5,7 +5,7 @@ The settings use provider presets as editable examples, not a provider allowlist
 | Capability / 功能 | Default wire protocol / 接口 | Examples / 示例 |
 |---|---|---|
 | Text and translation / 文本和翻译 | OpenAI Chat Completions | DeepSeek, MiMo, Qwen Flash/Plus, OpenAI GPT-6 Luna, Gemini Helium, SiliconFlow DeepSeek |
-| Screenshots / 视觉 | OpenAI Chat Completions with an image data URL | MiMo Flash, Gemini, Qwen3 VL Plus, OpenAI GPT-6 Luna |
+| Screenshots / 视觉 | OpenAI Chat Completions with an image data URL | MiMo Flash, Gemini 3.5 Flash-Lite/Helium, Qwen3 VL Plus, OpenAI GPT-6 Luna |
 | Cloud segmented ASR / 云端分段 | Chat Completions input audio (existing MiMo); OpenAI Audio Transcriptions (multipart WAV) | MiMo ASR, OpenAI Transcribe, Groq Whisper, SiliconFlow SenseVoice |
 | Cloud realtime ASR / 云端流式 | DashScope WebSocket (existing); OpenAI Realtime transcription WebSocket | Fun-ASR, Paraformer, OpenAI Live Transcribe |
 
@@ -13,7 +13,7 @@ Select a role, select a preset or Custom, supply the provider's key, then run th
 
 - Qwen / 千问北京地域: `https://dashscope.aliyuncs.com/compatible-mode/v1`, `qwen-flash` / `qwen-plus` or vision `qwen3-vl-plus`. Use a matching regional key or replace URL with your own regional workspace URL. [Alibaba docs](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope), [vision docs](https://help.aliyun.com/zh/model-studio/qwen-vl-compatible-with-openai).
 - [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [file transcription](https://developers.openai.com/api/docs/guides/speech-to-text), [Realtime transcription](https://developers.openai.com/api/docs/guides/realtime-transcription). OpenAI API keys/billing are separate from ChatGPT.
-- [Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)
+- [Gemini OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai): vision presets use `gemini-3.5-flash-lite` or `gemini-helium`. Google [deprecated the 2.5 Flash ID](https://aistudio.google.com/docs/deprecations#gemini-2.5-flash-deprecated-models) on December 1, 2026 and redirects it to 3.5 Flash-Lite. Saved custom IDs and keys are not changed automatically; review the current provider pricing and select the new preset if desired.
 - [SiliconFlow Chat Completions](https://docs.siliconflow.cn/docs/api/chat-completions-post), [audio transcriptions](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post)
 - [Groq speech to text](https://console.groq.com/docs/speech-to-text)
 - [DashScope real-time ASR](https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api)

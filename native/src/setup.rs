@@ -188,9 +188,10 @@ pub fn field_help(
                     "fun-asr-realtime" | "paraformer-realtime-v2" => t("适合会议实时字幕；原有阿里流式路线。", "For live meeting captions; existing DashScope streaming route."),
                     "gpt-live-transcribe" => t("适合需要增量字幕的 OpenAI API 用户。", "For OpenAI API users who need incremental captions."),
                     "gpt-transcribe" | "whisper-large-v3-turbo" | "FunAudioLLM/SenseVoiceSmall" => t("适合按语音片段返回的转写，不是逐字实时流。", "For clip-based speech transcription, not per-word live streaming."),
-                    "qwen-flash" | "deepseek-flash" | "deepseek-v4-flash" | "gpt-6-luna" | "gemini-helium" => t("优先尝试在会议中的短问答；实际延迟请通过测试确认。", "Start here for short meeting answers; test actual latency."),
+                    "qwen-flash" | "deepseek-flash" | "deepseek-v4-flash" => t("优先尝试在会议中的短问答；实际延迟请通过测试确认。", "Start here for short meeting answers; test actual latency."),
+                    "gpt-6-luna" | "gemini-helium" => t("支持文本问答及截图理解；选择对应功能并实际测试。", "For text answers and screenshot understanding; select the role and test it."),
                     "qwen-plus" | "deepseek-v4-pro" | "mimo-v2.6-pro" => t("适合较复杂的问答；速度与实际费用以服务商为准。", "For more complex questions; check provider latency and billing."),
-                    "qwen3-vl-plus" | "mimo-v2.6-flash" | "gemini-2.5-flash" => t("用于截图理解；测试图片输入是否可用。", "For screenshot understanding; test image input."),
+                    "qwen3-vl-plus" | "mimo-v2.6-flash" | "gemini-3.5-flash-lite" => t("用于截图理解；测试图片输入是否可用。", "For screenshot understanding; test image input."),
                     _ => "",
                 };
                 if !use_for.is_empty() {

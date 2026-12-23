@@ -437,6 +437,22 @@ mod tests {
             assert_eq!(body["model"], "qwen3-vl-plus");
             assert!(body.get("temperature").is_none());
         }
+        for model in ["gemini-3.5-flash-lite", "gemini-helium"] {
+            let (target, body) = request(
+                &endpoint(
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                    model,
+                ),
+                image.clone(),
+                Kind::VisionTest,
+            )
+            .unwrap();
+            assert_eq!(target.path(), "/v1beta/openai/chat/completions");
+            assert_eq!(body["model"], model);
+            assert_eq!(body["messages"], json!(image));
+            assert!(body.get("temperature").is_none());
+            assert!(body.get("max_tokens").is_none());
+        }
         let (_, body) = request(
             &endpoint("https://api.openai.com/v1", "gpt-6-luna"),
             vec![],

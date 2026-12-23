@@ -207,9 +207,9 @@ const VISION_PRESETS: &[Preset] = &[
         "",
     ),
     (
-        "Gemini Flash",
+        "Gemini 3.5 Flash-Lite",
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
         "",
     ),
     (
@@ -1481,11 +1481,16 @@ mod catalog_tests {
         for found in pattern.captures_iter(original) {
             let (_, [role, url, model]) = found.extract();
             if !url.is_empty() {
-                // Preserve the old Electron catalog. The native preview replaces
-                // the retired MiMo language and vision IDs, leaving ASR alone.
+                // Preserve the old Electron catalog's providers. Use explicitly current
+                // models in place of retired MiMo and Gemini preset IDs; saved IDs remain custom.
                 let model = match (role, url, model) {
                     ("text-llm", crate::setup::MIMO, "mimo-v2.5-pro") => "mimo-v2.6-pro",
                     ("vision", crate::setup::MIMO, "mimo-v2.5") => "mimo-v2.6-flash",
+                    (
+                        "vision",
+                        "https://generativelanguage.googleapis.com/v1beta/openai",
+                        "gemini-2.5-flash",
+                    ) => "gemini-3.5-flash-lite",
                     _ => model,
                 };
                 expected.insert((role, url, model));
@@ -1530,9 +1535,22 @@ mod catalog_tests {
         }
     }
     #[test]
+    fn retired_gemini_model_remains_a_saved_custom_choice() {
+        let old = Endpoint::at(
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "gemini-2.5-flash",
+        );
+        assert!(preset(&old, VISION_PRESETS).is_none());
+        assert_eq!(old.model, "gemini-2.5-flash");
+        let current = Endpoint::at(&old.url, "gemini-3.5-flash-lite");
+        assert!(preset(&current, VISION_PRESETS).is_some());
+    }
+    #[test]
     fn asr_protocol_is_a_saved_route_not_inferred_from_host_or_model() {
-        let mut cfg = Config::default();
-        cfg.segment = Endpoint::at("https://api.openai.com/v1", "gpt-transcribe");
+        let mut cfg = Config {
+            segment: Endpoint::at("https://api.openai.com/v1", "gpt-transcribe"),
+            ..Default::default()
+        };
         assert_eq!(service_name(&cfg, 0, true), "Custom");
         let old = cfg.clone();
         cfg.segment.protocol = "openai-audio".into();
