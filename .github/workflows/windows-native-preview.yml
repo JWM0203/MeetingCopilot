@@ -29,7 +29,29 @@ jobs:
         run: cargo +1.95.0 clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Whisper language selection without weights
         run: python -B native/src/asr/test_whisper_language.py
-      - name: Test and check the portable file list
+      - name: Test, build installer and check the portable file list
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
-        run: ./native/build-windows.ps1 -PortableOnly
+        id: package
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $nsis) { $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe' }
+          if (-not (Test-Path -LiteralPath $nsis)) { throw 'NSIS not found on the runner.' }
+          $output = @(./native/build-windows.ps1 -MakeNSIS $nsis)
+          $output | Write-Output
+          $package = $output[-1]
+          if (-not (Test-Path -LiteralPath $package -PathType Container)) { throw 'Package output directory missing.' }
+          "path=$package" >> $env:GITHUB_OUTPUT
+      - name: Verify normal-mode desktop shortcut, reinstall and uninstall
+        env:
+          PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
+        run: ./native/test-installer-shortcut.ps1 -PackageDirectory $env:PACKAGE_DIRECTORY
+      - name: Upload verified Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeetingCopilot-Native-Windows-preview
+          path: |
+            ${{ steps.package.outputs.path }}/*-setup.exe
+            ${{ steps.package.outputs.path }}/*.zip
+            ${{ steps.package.outputs.path }}/SHA256SUMS.txt
+          if-no-files-found: error

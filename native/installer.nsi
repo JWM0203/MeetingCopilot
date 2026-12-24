@@ -13,6 +13,7 @@ UninstPage uninstConfirm
 UninstPage instfiles
 
 Section "Desktop"
+  SetShellVarContext current
   ; The test mode writes only to the supplied isolated directory.
   ClearErrors
   ${GetParameters} $0
@@ -39,6 +40,11 @@ copy:
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
   ; Keep the RC1 install path and uninstall key so existing installs upgrade in place.
   CreateShortcut "$SMPROGRAMS\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe"
+  ; Current-user desktop (including a redirected desktop); keep older Electron links distinct.
+  ClearErrors
+  CreateShortcut "$DESKTOP\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe"
+  IfErrors 0 +2
+  DetailPrint "Could not create the desktop shortcut. Use the Start menu instead."
   Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "MeetingCopilot Native"
   WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
@@ -48,6 +54,7 @@ done:
 SectionEnd
 
 Section "Uninstall"
+  SetShellVarContext current
   ; Keep the user profile and any files added by the user.
   Delete "$INSTDIR\MeetingCopilot.exe"
   IfFileExists "$INSTDIR\MeetingCopilot.exe" 0 cleaned
@@ -65,6 +72,7 @@ cleaned:
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
   Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
   Delete "$SMPROGRAMS\MeetingCopilot Native.lnk"
+  Delete "$DESKTOP\MeetingCopilot Native.lnk"
   DeleteRegKey HKCU "${APPKEY}"
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MeetingCopilotNative"
   StrCmp $0 '"$INSTDIR\MeetingCopilot.exe"' 0 done
