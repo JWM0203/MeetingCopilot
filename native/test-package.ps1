@@ -21,11 +21,14 @@ $unzipped = Join-Path $temp '便携 预览版'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive[0].FullName, $unzipped)
 $sentinel = Join-Path $installed 'user-note.txt'
 $bin = Join-Path $installed 'MeetingCopilot.exe'
+$icon = Join-Path $installed 'MeetingCopilot.ico'
+$logoHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../build/icon.ico')).Hash
 $expected = Get-ChildItem -LiteralPath $unzipped -Recurse -File
 if ($expected.Count -ne 9 -or -not (Test-Path -LiteralPath (Join-Path $unzipped 'LICENSE-Sonora.txt'))) { throw 'Unexpected payload.' }
 foreach ($run in 1,2) {
     $p = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /SMOKE /D=$installed" -WindowStyle Hidden -PassThru
     if (-not $p.WaitForExit(30000) -or $p.ExitCode) { throw "Install $run failed" }
+    if ((Get-FileHash -LiteralPath $icon).Hash -ne $logoHash) { throw 'Missing or incorrect installed logo.' }
     foreach ($file in $expected) {
         $rel = [IO.Path]::GetRelativePath($unzipped, $file.FullName)
         if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $installed $rel)).Hash) {
@@ -34,7 +37,7 @@ foreach ($run in 1,2) {
     }
     if ($run -eq 1) { Set-Content -LiteralPath $sentinel -Value 'kept' -Encoding utf8 }
 }
-Write-Output 'Install, reinstall and payload digests passed.'
+Write-Output 'Install, reinstall, logo and payload digests passed.'
 $windowOptions = @()
 if ($PositionPointer) { $windowOptions += '--position-pointer' }
 & $Python (Join-Path $PSScriptRoot 'test-window.py') $bin @windowOptions

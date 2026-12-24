@@ -33,7 +33,7 @@
 
 | 电脑 | 下载 | 验证范围 |
 | --- | --- | --- |
-| Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | 已检查安装、覆盖安装和卸载 |
+| Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | 自动在桌面和开始菜单创建带应用图标的快捷方式。重新运行安装包即可恢复。 |
 | Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
 | Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |
 | M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |

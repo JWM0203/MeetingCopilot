@@ -26,6 +26,8 @@ normal:
 copy:
   SetOutPath "$INSTDIR"
   File "${STAGE}\MeetingCopilot.exe"
+  ; The portable executable has a runtime window icon, but no Explorer icon resource.
+  File /oname=MeetingCopilot.ico "..\build\icon.ico"
   File "${STAGE}\LICENSE"
   File "${STAGE}\LICENSE-Sonora.txt"
   File "${STAGE}\requirements-funasr.txt"
@@ -39,16 +41,16 @@ copy:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   StrCmp $INSTDIR "$LOCALAPPDATA\Programs\MeetingCopilotNativePreview" 0 done
   ; Keep the RC1 install path and uninstall key so existing installs upgrade in place.
-  CreateShortcut "$SMPROGRAMS\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe"
+  CreateShortcut "$SMPROGRAMS\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe" "" "$INSTDIR\MeetingCopilot.ico" 0
   ; Current-user desktop (including a redirected desktop); keep older Electron links distinct.
   ClearErrors
-  CreateShortcut "$DESKTOP\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe"
+  CreateShortcut "$DESKTOP\MeetingCopilot Native.lnk" "$INSTDIR\MeetingCopilot.exe" "" "$INSTDIR\MeetingCopilot.ico" 0
   IfErrors 0 +2
   DetailPrint "Could not create the desktop shortcut. Use the Start menu instead."
   Delete "$SMPROGRAMS\MeetingCopilot Native Preview.lnk"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "MeetingCopilot Native"
   WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\MeetingCopilot.exe"
+  WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\MeetingCopilot.ico"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 done:
 SectionEnd
@@ -60,6 +62,7 @@ Section "Uninstall"
   IfFileExists "$INSTDIR\MeetingCopilot.exe" 0 cleaned
   Abort
 cleaned:
+  Delete "$INSTDIR\MeetingCopilot.ico"
   Delete "$INSTDIR\tools\funasr_stream_server.py"
   Delete "$INSTDIR\tools\funasr_device.py"
   Delete "$INSTDIR\tools\moss_asr_server.py"

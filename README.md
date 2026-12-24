@@ -33,7 +33,7 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 | Computer | Download | Checks and setup |
 | --- | --- | --- |
-| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | Install, reinstall and uninstall verified |
+| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | Creates desktop and Start menu shortcuts with the app logo. Run the installer again to restore them. |
 | Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
 | Intel Mac | [Intel ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) tests, signature check, launch and 48 offline frames |
 | Apple silicon Mac | [Apple silicon ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) tests, signature check, launch and 48 offline frames |

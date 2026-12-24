@@ -17,6 +17,8 @@ foreach ($line in Get-Content -LiteralPath (Join-Path $package 'SHA256SUMS.txt')
 
 $installed = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs/MeetingCopilotNativePreview'))
 $bin = Join-Path $installed 'MeetingCopilot.exe'
+$icon = Join-Path $installed 'MeetingCopilot.ico'
+$logoHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../build/icon.ico')).Hash
 $uninstaller = Join-Path $installed 'Uninstall.exe'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
 $programs = [Environment]::GetFolderPath('Programs')
@@ -40,6 +42,12 @@ function Assert-Shortcut([string]$path) {
     if ($shortcut.TargetPath -ne $bin -or $shortcut.WorkingDirectory -ne $installed -or $shortcut.Arguments) {
         throw "Incorrect shortcut target or working directory: $path"
     }
+    if ($shortcut.IconLocation -ne "$icon,0" -or (Get-FileHash -LiteralPath $icon).Hash -ne $logoHash) {
+        throw "Missing or incorrect shortcut logo: $path"
+    }
+    if ((Get-ItemPropertyValue -LiteralPath $key -Name DisplayIcon) -ne $icon) {
+        throw 'Incorrect logo for the installed app.'
+    }
 }
 function Invoke-Setup([string]$exe, [string]$label) {
     $p = Start-Process -FilePath $exe -ArgumentList '/S' -PassThru -Wait
@@ -57,22 +65,26 @@ if (-not (Test-Path -LiteralPath $bin -PathType Leaf) -or -not (Test-Path -Liter
 }
 Assert-Shortcut $link
 Assert-Shortcut $startLink
-Write-Output 'Install: desktop and Start menu shortcuts target the installed executable and directory.'
+Write-Output 'Install: both shortcuts target the installed executable and use the project logo.'
 
 # Reinstall the same version after the user removes the desktop entry.
 Remove-Item -LiteralPath $link
+Remove-Item -LiteralPath $icon
+$oldStart = $shell.CreateShortcut($startLink)
+$oldStart.IconLocation = "$bin,0"
+$oldStart.Save()
 Set-Content -LiteralPath $sentinel -Value 'kept'
 Invoke-Setup $setup[0].FullName 'Reinstall'
 Assert-Shortcut $link
 Assert-Shortcut $startLink
 if ((Get-Content -LiteralPath $sentinel) -ne 'kept') { throw 'Reinstall lost an unrelated file.' }
-Write-Output 'Reinstall: missing desktop entry recreated; unrelated file retained.'
+Write-Output 'Reinstall: missing desktop link and logo restored, Start menu icon repaired, unrelated file retained.'
 
 Invoke-Setup $uninstaller 'Uninstall'
 for ($i = 0; $i -lt 80 -and (Test-Path -LiteralPath $uninstaller); $i++) {
     Start-Sleep -Milliseconds 150
 }
-foreach ($path in @($bin, $uninstaller, $link, $startLink, $key)) {
+foreach ($path in @($bin, $icon, $uninstaller, $link, $startLink, $key)) {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left a managed item: $path" }
 }
 if ((Get-Content -LiteralPath $sentinel) -ne 'kept') { throw 'Uninstall lost an unrelated file.' }
