@@ -70,18 +70,37 @@ fn request(e: &Endpoint, messages: Vec<Value>, kind: Kind) -> Result<(Url, Value
             );
         let translating = kind == Kind::Translation;
         // MiMo 2.6 defaults to thinking mode and disallows custom sampling there.
-        if !mimo || translating {
+        let deepseek = official
+            && url.host_str() == Some("api.deepseek.com")
+            && matches!(
+                model,
+                "deepseek-flash"
+                    | "deepseek-chat"
+                    | "deepseek-v4-flash"
+                    | "deepseek-reasoner"
+                    | "deepseek-v4-pro"
+            );
+        // Use standards-only requests for unfamiliar compatible models.
+        // Optional sampling and token fields are not universally accepted.
+        if deepseek || (mimo && translating) {
             body["temperature"] = json!(match kind {
                 Kind::TextTest => 0.,
                 Kind::Memo => 0.2,
                 _ => 0.5,
             });
         }
-        if matches!(kind, Kind::TextTest | Kind::Warm) {
-            body["max_tokens"] = json!(1);
-        }
-        if kind == Kind::Memo {
-            body["max_tokens"] = json!(700);
+        if deepseek || mimo {
+            if matches!(kind, Kind::TextTest | Kind::Warm) {
+                body["max_tokens"] = json!(if kind == Kind::Warm { 1 } else { 256 });
+            }
+            if kind == Kind::Memo {
+                body["max_tokens"] = json!(700);
+            }
+        } else if official
+            && url.host_str() == Some("api.openai.com")
+            && matches!(kind, Kind::TextTest | Kind::Warm | Kind::Memo)
+        {
+            body["max_completion_tokens"] = json!(if kind == Kind::Memo { 700 } else { 256 });
         }
         if mimo && translating {
             body["thinking"] = json!({"type":"disabled"});
@@ -255,8 +274,8 @@ async fn send(
     let value: Value = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
     let text = content(&value)?;
     let choice = &value["choices"][0];
-    // A one-token connectivity probe may end before a reasoning model emits text.
-    if matches!(kind, Kind::TextTest | Kind::Warm)
+    // Cache warming may finish before a reasoning model emits text. An explicit test must return text.
+    if kind == Kind::Warm
         && text.is_none()
         && choice["finish_reason"] == "length"
         && choice["message"]["reasoning_content"].is_string()
@@ -264,7 +283,7 @@ async fn send(
         return Ok(String::new());
     }
     let text = text.ok_or(NO_ANSWER)?.trim();
-    if text.is_empty() && !matches!(kind, Kind::TextTest | Kind::Warm) {
+    if text.is_empty() && kind != Kind::Warm {
         return Err(NO_ANSWER.into());
     }
     if kind.streaming() || kind == Kind::Vision {
@@ -395,8 +414,62 @@ mod tests {
             let tr = body(url, model, Kind::Translation);
             assert_eq!(tr, body(url, model, Kind::Answer));
             assert!(tr.get("thinking").is_none());
-            assert_eq!(tr["temperature"], 0.5);
+            assert!(tr.get("temperature").is_none());
         }
+    }
+    #[test]
+    fn custom_and_openai_parameter_contract() {
+        let image = vec![
+            json!({"role":"user","content":[{"type":"text","text":"describe"},{"type":"image_url","image_url":{"url":"data:image/png;base64,abc"}}]}),
+        ];
+        for url in [
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://relay.invalid/v1/chat/completions",
+        ] {
+            let (target, body) = request(
+                &endpoint(url, "qwen3-vl-plus"),
+                image.clone(),
+                Kind::VisionTest,
+            )
+            .unwrap();
+            assert!(target.path().ends_with("/chat/completions"));
+            assert_eq!(body["messages"], json!(image));
+            assert_eq!(body["model"], "qwen3-vl-plus");
+            assert!(body.get("temperature").is_none());
+        }
+        for model in ["gemini-3.5-flash-lite", "gemini-helium"] {
+            let (target, body) = request(
+                &endpoint(
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                    model,
+                ),
+                image.clone(),
+                Kind::VisionTest,
+            )
+            .unwrap();
+            assert_eq!(target.path(), "/v1beta/openai/chat/completions");
+            assert_eq!(body["model"], model);
+            assert_eq!(body["messages"], json!(image));
+            assert!(body.get("temperature").is_none());
+            assert!(body.get("max_tokens").is_none());
+        }
+        let (_, body) = request(
+            &endpoint("https://api.openai.com/v1", "gpt-6-luna"),
+            vec![],
+            Kind::TextTest,
+        )
+        .unwrap();
+        assert_eq!(body["max_completion_tokens"], 256);
+        assert!(body.get("max_tokens").is_none());
+        assert!(body.get("temperature").is_none());
+        let (_, body) = request(
+            &endpoint("https://relay.invalid/v1", "arbitrary"),
+            vec![],
+            Kind::TextTest,
+        )
+        .unwrap();
+        assert!(body.get("temperature").is_none());
+        assert!(body.get("max_tokens").is_none());
     }
     #[test]
     fn sse_split_every_byte() {
