@@ -88,6 +88,22 @@ describe('SettingsStore', () => {
     expect(JSON.stringify(s.getPublic())).not.toContain('sk-vision');
   });
 
+  it('adds a safe default and persists the selected transcript answer style', () => {
+    writeFileSync(file, JSON.stringify({ version: 2, llm: { answerLang: 'english' } }), 'utf8');
+    const legacy = new SettingsStore(file, fakeCipher);
+    expect(legacy.getPublic().llm.transcriptAnswerStyle).toBe('standard');
+    legacy.applyPatch({ llm: { transcriptAnswerStyle: 'brief' } });
+    const updated = new SettingsStore(file, fakeCipher);
+    expect(updated.getPublic().llm).toMatchObject({ transcriptAnswerStyle: 'brief', answerLang: 'english' });
+    updated.applyPatch({ llm: { transcriptAnswerStyle: 'standard' } });
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.transcriptAnswerStyle).toBe('standard');
+  });
+
+  it('falls back to standard for unsupported stored styles', () => {
+    writeFileSync(file, JSON.stringify({ version: 2, llm: { transcriptAnswerStyle: 'unknown' } }), 'utf8');
+    expect(new SettingsStore(file, fakeCipher).getPublic().llm.transcriptAnswerStyle).toBe('standard');
+  });
+
   it('defaults answerWithVision to false and exposes it publicly', () => {
     const s = new SettingsStore(file, fakeCipher);
     expect(s.getPublic().llm.answerWithVision).toBe(false);
@@ -281,6 +297,7 @@ describe('migrateSettingsV1ToV2 (pure)', () => {
     const v2 = migrateSettingsV1ToV2(V1_FILE);
     expect(v2.version).toBe(2);
     expect(v2.llm.apiKeyEnc).toBe(V1_FILE.llm.apiKeyEnc);
+    expect(v2.llm.transcriptAnswerStyle).toBe('standard');
     expect(v2.vision.apiKeyEnc).toBe(V1_FILE.vision.apiKeyEnc);
     expect(v2.asr.realtime?.apiKeyEnc).toBe(V1_FILE.asr.realtime.apiKeyEnc);
     expect(v2.llm.baseUrl).toBe(V1_FILE.llm.baseUrl);
