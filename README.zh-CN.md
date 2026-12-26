@@ -31,14 +31,15 @@
 
 [0.3.0 发布说明](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [SHA-256 校验清单](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt) · [旧版 Electron 下载](#下载)
 
-| 电脑 | 下载 | 验证范围 |
+| 电脑 | 下载 | 选择与安装 |
 | --- | --- | --- |
 | Windows x64 | [安装版 EXE](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | 自动在桌面和开始菜单创建带应用图标的快捷方式。重新运行安装包即可恢复。 |
 | Windows x64 | [便携版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | 解压后运行 `MeetingCopilot.exe`，保留相邻文件 |
-| Intel Mac | [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |
-| M 系列 Mac | [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | 在 [macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038) 上运行测试、验证签名并启动，生成 48 帧离线演示 |
+| Apple 芯片 Mac（M 系列） | **[安装版 DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.dmg)** · 6.87 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | 「关于本机」显示 Apple M 系列芯片，选 arm64 |
+| Intel Mac | **[安装版 DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.dmg)** · 7.06 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | 「关于本机」显示 Intel 处理器，选 x64 |
 
-Mac 需要 macOS 14.2 或更高版本。点苹果菜单的「关于本机」，根据「芯片」或「处理器」选择文件。解压后打开 `MeetingCopilot.app`。Mac 包使用临时签名，尚未经过 Apple 公证。Windows 包未签名。本次 Mac 包验证不包括真实收音、跨网云服务或屏幕共享。请核对同一发布页上的 SHA-256，遇到系统拦截时可以从源码构建。
+　　**Mac 安装（macOS 14.2 及以上）**　打开 DMG，将 MeetingCopilot 拖入「应用程序」，推出磁盘映像后从「应用程序」启动。使用 ZIP 时，先解压再将 `MeetingCopilot.app` 拖入「应用程序」。
+　　0.3.0 应用已分别在两种架构的 macOS 15 上[启动并生成 48 帧离线演示](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038)。[Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/actions/runs/51964591379) 和 [Intel 版](https://github.com/JWM0203/MeetingCopilot/actions/runs/51962890670/job/160659973604) 都通过了挂载、复制、架构和签名校验。Mac 应用使用临时签名，未经 Apple 公证。Windows 包未签名。请核对上方的 SHA-256 校验清单。若系统拦截下载的应用，可从源码构建。Mac 测试未覆盖真实收音、跨网云服务或屏幕共享。
 
 ### 手机遥控
 

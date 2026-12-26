@@ -1,8 +1,10 @@
 # macOS 原生版 0.3.0
 
-[下载 Intel 版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · [下载 Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
+**[Apple 芯片版 DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.dmg)** · **[Intel 版 DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.dmg)** · [SHA-256 校验清单](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
 
-在苹果菜单的「关于本机」查看型号。M 系列选 `macos-arm64.zip`，Intel 选 `macos-x64.zip`，均要求 macOS 14.2 或更高版本。两种安装包已[分别在对应架构的 Mac 上构建和启动](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038)。
+　　在苹果菜单中打开「关于本机」。M 系列芯片选 arm64，Intel 处理器选 x64。也可下载 [Apple 芯片版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) 或 [Intel 版 ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip)。
+　　**Mac 安装（macOS 14.2 及以上）**　打开 DMG，将 MeetingCopilot 拖入「应用程序」，推出磁盘映像后从「应用程序」启动。使用 ZIP 时，先解压再将 `MeetingCopilot.app` 拖入「应用程序」。应用使用临时签名，未经 Apple 公证。
+　　0.3.0 应用已分别在两种架构的 macOS 15 上[启动并生成 48 帧离线演示](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038)。[Apple 芯片版](https://github.com/JWM0203/MeetingCopilot/actions/runs/51964591379) 和 [Intel 版](https://github.com/JWM0203/MeetingCopilot/actions/runs/51962890670/job/160659973604) 都通过了挂载、复制、架构和签名校验。
 
 现有 Electron 版可继续使用。原生版使用独立的配置与会议目录，首次启动会打开配置向导。没有预装密钥、Python 或模型权重。
 

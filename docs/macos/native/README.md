@@ -1,8 +1,12 @@
 # Native macOS 0.3.0
 
-[Download for Intel](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · [Download for Apple silicon](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · [SHA-256](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
+**[Apple silicon DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.dmg)** · **[Intel DMG](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.dmg)** · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt)
 
-Choose `macos-arm64.zip` for Apple silicon or `macos-x64.zip` for Intel under **About This Mac**. Both require macOS 14.2 or later. [Each build ran on its target architecture](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038).
+Open **About This Mac** from the Apple menu. Choose arm64 for an Apple M-series chip or x64 for an Intel processor. ZIP downloads are also available for [Apple silicon](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) and [Intel](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip).
+
+**Install on macOS 14.2 or later.** Open the DMG and drag MeetingCopilot to **Applications**. Eject the disk image, then launch the app from **Applications**. For the ZIP, extract `MeetingCopilot.app` and drag it to **Applications**. The app is ad hoc signed and has not been notarized by Apple.
+
+Each DMG contains the original 0.3.0 app, [tested on its native CPU with 48 offline demo frames on macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038). Both [Apple silicon](https://github.com/JWM0203/MeetingCopilot/actions/runs/51964591379) and [Intel](https://github.com/JWM0203/MeetingCopilot/actions/runs/51962890670/job/160659973604) images passed mount, copy, architecture and signature checks.
 
 MeetingCopilot can run alongside the existing Electron app. The native client opens a setup wizard and uses its own settings and meeting directory. The bundle includes no API keys, Python runtime or model weights.
 
