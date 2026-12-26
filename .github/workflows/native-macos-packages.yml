@@ -1,6 +1,11 @@
 name: Build and verify native macOS packages
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        type: string
+        description: "Optional stable release tag (e.g. native-v0.3.0). Reuse its verified ZIP instead of rebuilding."
+        required: false
   push:
     branches: ['codex/release-native-*']
     paths:
@@ -32,6 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run tests on the target CPU and package the app
+        if: ${{ !inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -40,20 +46,48 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo test --release --locked --manifest-path native/Cargo.toml
           bash native/build-macos.sh
-      - name: Verify the extracted release and launch without permissions or network
+      - name: Fetch and verify the published app without recompiling
+        if: ${{ inputs.release_tag != '' }}
+        shell: bash
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^native-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(uname -m)" == "$MC_MAC_ARCH" ]]
+          sw_vers
+          mkdir -p release/native/published
+          cd release/native/published
+          name="MeetingCopilot-Native-${TAG#native-v}-macos-$ARCH.zip"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          for file in "$name" SHA256SUMS.txt; do
+            curl --fail --silent --show-error --location --retry 3 "$url/$file" -o "$file"
+          done
+          expected=$(awk -v file="$name" '$2 == file {print $1}' SHA256SUMS.txt)
+          [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$name" | shasum -a 256 -c -
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create, mount and verify the drag-to-Applications installer
         shell: bash
         run: |
           set -euo pipefail
-          mkdir dist "$RUNNER_TEMP/frames"
+          python3 -m pip install --only-binary=:all: --require-hashes -r native/macos/dmg-requirements.txt
+          mkdir dist
           archive=(release/native/*/*-macos-"$ARCH".zip)
           [[ ${#archive[@]} == 1 ]]
           cp "${archive[0]}" dist/
           ditto -x -k "${archive[0]}" "$RUNNER_TEMP/extracted"
-          app="$RUNNER_TEMP/extracted/MeetingCopilot.app"
-          codesign --verify --strict --deep "$app"
-          for f in MacOS/MeetingCopilot Frameworks/libMeetingBridge.dylib; do
-            lipo "$app/Contents/$f" -verify_arch "$MC_MAC_ARCH"
-          done
+          image="dist/$(basename "${archive[0]}" .zip).dmg"
+          python3 native/macos/package_dmg.py "$RUNNER_TEMP/extracted/MeetingCopilot.app" \
+            "$image" "$RUNNER_TEMP/Applications/MeetingCopilot.app" "$ARCH"
+      - name: Launch the installed app without permissions or network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/frames"
+          app="$RUNNER_TEMP/Applications/MeetingCopilot.app"
           open -n -W "$app" --args --demo --record "$RUNNER_TEMP/frames"
           python3 - <<'PY'
           import os, pathlib, struct
@@ -66,10 +100,12 @@ jobs:
           assert (frames / '43.png').read_bytes() != (frames / '45.png').read_bytes()
           print("Verified 48 frames from the packaged app.")
           PY
-          (cd dist && shasum -a 256 *.zip)
+          (cd dist && shasum -a 256 *.zip *.dmg)
       - uses: actions/upload-artifact@v4
         with:
           name: native-macos-${{ matrix.arch }}
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/*.dmg
           if-no-files-found: error
           retention-days: 7
