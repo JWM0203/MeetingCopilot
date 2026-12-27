@@ -272,14 +272,8 @@ fn clips_and_keeps_priority_paragraphs() {
 #[test]
 fn stream_and_prewarm_use_identical_prefix() {
     let s = sample();
-    let (ep, warm_req) = once("");
-    let mut cfg = Config {
-        text: ep,
-        ..Default::default()
-    };
-    warm(&cfg, &s);
-    let (_, pre) = warm_req.join().unwrap();
-    assert_eq!(pre["max_tokens"], 1);
+    let mut cfg = Config::default();
+    let prefix = stable_prefix(&cfg, &s);
     let (ep, req) = mock(
         200,
         "text/event-stream",
@@ -306,7 +300,10 @@ fn stream_and_prewarm_use_identical_prefix() {
         .to_lowercase()
         .contains("authorization: bearer local-test"));
     assert_eq!(body["stream"], true);
-    assert_eq!(body["messages"][0], pre["messages"][0]);
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "system", "content": prefix})
+    );
     assert!(
         body["messages"].as_array().unwrap().last().unwrap()["content"]
             .as_str()
@@ -411,15 +408,15 @@ fn translation_stream_and_json_deliver_only_visible_text_once() {
 }
 
 #[test]
-fn reasoning_only_length_limit_counts_as_connectivity_but_never_as_translation() {
+fn reasoning_only_length_limit_is_not_a_successful_capability_test() {
     let data = json!({"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"private"}}]}).to_string();
     let (text, req) = mock(200, "application/json", data.clone());
     let mut cfg = Config {
         text,
         ..Default::default()
     };
-    assert!(probe(&cfg, false).is_ok());
-    assert_eq!(req.join().unwrap().1["max_tokens"], 1);
+    assert!(probe(&cfg, false).is_err());
+    assert!(req.join().unwrap().1.get("max_tokens").is_none());
     let (text, req) = mock(200, "application/json", data);
     cfg.text = text;
     let err = answer(
@@ -437,8 +434,8 @@ fn reasoning_only_length_limit_counts_as_connectivity_but_never_as_translation()
 }
 
 #[test]
-fn both_probes_and_memo_are_bounded() {
-    let (text, text_req) = once("");
+fn both_probes_and_memo_use_portable_requests() {
+    let (text, text_req) = once("OK");
     let (vision, vis_req) = once("ok");
     let mut cfg = Config {
         text,
@@ -448,8 +445,11 @@ fn both_probes_and_memo_are_bounded() {
     probe(&cfg, false).unwrap();
     probe(&cfg, true).unwrap();
     let (_, ping) = text_req.join().unwrap();
-    assert_eq!(ping["max_tokens"], 1);
-    assert_eq!(ping["messages"], json!([{"role":"user","content":"ping"}]));
+    assert!(ping.get("max_tokens").is_none());
+    assert_eq!(
+        ping["messages"],
+        json!([{"role":"user","content":"Reply with one word: OK"}])
+    );
     let (_, v) = vis_req.join().unwrap();
     assert!(v["messages"][0]["content"][1]["image_url"]["url"]
         .as_str()
@@ -459,8 +459,8 @@ fn both_probes_and_memo_are_bounded() {
     cfg.text = ep;
     assert_eq!(prompts::units(&memo(&cfg, "old", "q", "a").unwrap()), 1000);
     let (_, m) = req.join().unwrap();
-    assert_eq!(m["max_tokens"], 700);
-    assert_eq!(m["temperature"], 0.2);
+    assert!(m.get("max_tokens").is_none());
+    assert!(m.get("temperature").is_none());
     assert!(m["messages"][1]["content"]
         .as_str()
         .unwrap()

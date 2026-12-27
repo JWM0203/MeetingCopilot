@@ -54,6 +54,10 @@ pub struct Endpoint {
     pub model: String,
     pub key: String,
     pub proxy: String,
+    // Empty preserves the historical wire format for existing profiles.
+    // Only cloud ASR routes read this field.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub protocol: String,
 }
 impl Endpoint {
     pub fn at(url: &str, model: &str) -> Self {

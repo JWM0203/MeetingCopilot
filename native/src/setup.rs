@@ -15,6 +15,7 @@ const INTERNATIONAL: &str = "https://modelstudio.console.aliyun.com/?tab=playgro
 fn set_preset(dst: &mut Endpoint, src: Endpoint) {
     if dst.url == src.url {
         dst.model = src.model;
+        dst.protocol = src.protocol;
     } else {
         *dst = src;
     }
@@ -53,7 +54,14 @@ pub fn key_page(url: &str) -> Option<&'static str> {
         MIMO => Some("https://platform.xiaomimimo.com/console/api-keys"),
         DEEPSEEK => Some("https://platform.deepseek.com/api_keys"),
         GEMINI => Some("https://aistudio.google.com/app/apikey"),
-        BAILIAN => Some("https://bailian.console.aliyun.com/?tab=model"),
+        BAILIAN | "https://dashscope.aliyuncs.com/compatible-mode/v1" => {
+            Some("https://bailian.console.aliyun.com/?tab=model")
+        }
+        "https://api.openai.com/v1" | "wss://api.openai.com/v1/realtime?intent=transcription" => {
+            Some("https://platform.openai.com/api-keys")
+        }
+        "https://api.groq.com/openai/v1" => Some("https://console.groq.com/keys"),
+        "https://api.siliconflow.cn/v1" => Some("https://cloud.siliconflow.cn/account/ak"),
         _ => None,
     }
 }
@@ -84,6 +92,39 @@ fn guide(url: &str, realtime: bool) -> Guide {
                 ("切到主账号的默认业务空间，从头像菜单进入「API-KEY」，创建并复制密钥。", "In the main account's default workspace, open API-KEY from your profile and create a key."),
                 ("粘贴密钥并测试。权限不足时请检查业务空间及实时语音识别权限。", "Paste the key and test. If denied, check workspace and realtime ASR permissions."),
                 ("国际站需使用对应地区的接入地址。国际站流式服务仍在验证中。", "International accounts need a matching regional endpoint. International streaming is still in beta."),
+            ],
+        },
+        "https://dashscope.aliyuncs.com/compatible-mode/v1" => Guide {
+            console: key_page(url),
+            docs: "https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope",
+            steps: &[
+                ("在百炼控制台开通模型服务并创建 API Key。", "Activate Model Studio and create an API key."),
+                ("预填为北京地域共享地址；可替换为同地域业务空间专属 Base URL。", "The preset uses the Beijing shared endpoint; your workspace-specific URL in the same region is also supported."),
+                ("视觉模型需支持图片输入。密钥与地域必须一致。", "Vision models must support image input. The key and endpoint region must match."),
+            ],
+        },
+        "https://api.openai.com/v1" | "wss://api.openai.com/v1/realtime?intent=transcription" => Guide {
+            console: key_page(url),
+            docs: if realtime {"https://developers.openai.com/api/docs/guides/realtime-transcription"} else {"https://developers.openai.com/api/docs/quickstart"},
+            steps: &[
+                ("在 OpenAI API 平台创建项目 API Key，检查 API 余额及模型权限。", "Create a project API key on the OpenAI API platform; check API billing and model access."),
+                ("API 与 ChatGPT 订阅独立计费。直接粘贴密钥，测试所选模型。", "API billing is separate from ChatGPT subscriptions. Paste the key and test the selected model."),
+            ],
+        },
+        "https://api.groq.com/openai/v1" => Guide {
+            console: key_page(url),
+            docs: "https://console.groq.com/docs/speech-to-text",
+            steps: &[
+                ("在 GroqCloud 创建 API Key，核对语音识别模型权限。", "Create a GroqCloud API key and check speech model access."),
+                ("选择云端分段识别，预设会按 OpenAI Audio 协议上传 WAV。", "Choose cloud segments; the preset uploads WAV using OpenAI Audio."),
+            ],
+        },
+        "https://api.siliconflow.cn/v1" => Guide {
+            console: key_page(url),
+            docs: "https://docs.siliconflow.cn/docs/userguide/quickstart",
+            steps: &[
+                ("在硅基流动中国站创建 API Key，从模型广场复制完整模型 ID。", "Create a China-region SiliconFlow API key and copy the full model ID from the model catalog."),
+                ("分段识别选语音模型，文本与视觉必须选相应能力模型；国际站请用对应地址。", "Choose a speech model for segment ASR, or the matching text/vision model; use the matching international endpoint if needed."),
             ],
         },
         MIMO => Guide {
@@ -118,16 +159,54 @@ fn guide(url: &str, realtime: bool) -> Guide {
     }
 }
 
-pub fn field_help(ui: &mut Ui, p: Palette, en: bool, preset: Option<(&str, &str)>, realtime: bool) {
+pub fn field_help(
+    ui: &mut Ui,
+    p: Palette,
+    en: bool,
+    preset: Option<(&str, &str)>,
+    realtime: bool,
+    protocol: &str,
+    segment: bool,
+) {
     let t = |zh, english| label(en, zh, english);
     let (url, model) = preset.unwrap_or_default();
     let help = guide(url, realtime);
     egui::CollapsingHeader::new(t("获取密钥与填写说明", "Key and setup guide"))
         .id_salt(("provider-guide", realtime))
         .show(ui, |ui| {
-            for (i, &(zh, english)) in help.steps.iter().enumerate() {
-                subtle(ui, p, &format!("{}. {}", i+1, t(zh, english)));
+            if preset.is_some() {
+                subtle(ui, p, &format!("Base URL: {url}"));
+                subtle(ui, p, &format!("Model ID: {model}"));
+                for (i, &(zh, english)) in help.steps.iter().enumerate() {
+                    subtle(ui, p, &format!("{}. {}", i+1, t(zh, english)));
+                }
+            } else {
+                subtle(ui, p, t("填写服务商官方地址、完整模型 ID 和对应 API Key；确认协议及模型能力。", "Enter the provider's documented endpoint, full model ID and API key; verify protocol and model capability."));
             }
+            if preset.is_some() {
+                let use_for = match model {
+                    "fun-asr-realtime" | "paraformer-realtime-v2" => t("适合会议实时字幕；原有阿里流式路线。", "For live meeting captions; existing DashScope streaming route."),
+                    "gpt-live-transcribe" => t("适合需要增量字幕的 OpenAI API 用户。", "For OpenAI API users who need incremental captions."),
+                    "gpt-transcribe" | "whisper-large-v3-turbo" | "FunAudioLLM/SenseVoiceSmall" => t("适合按语音片段返回的转写，不是逐字实时流。", "For clip-based speech transcription, not per-word live streaming."),
+                    "qwen-flash" | "deepseek-flash" | "deepseek-v4-flash" => t("优先尝试在会议中的短问答；实际延迟请通过测试确认。", "Start here for short meeting answers; test actual latency."),
+                    "gpt-6-luna" | "gemini-helium" => t("支持文本问答及截图理解；选择对应功能并实际测试。", "For text answers and screenshot understanding; select the role and test it."),
+                    "qwen-plus" | "deepseek-v4-pro" | "mimo-v2.6-pro" => t("适合较复杂的问答；速度与实际费用以服务商为准。", "For more complex questions; check provider latency and billing."),
+                    "qwen3-vl-plus" | "mimo-v2.6-flash" | "gemini-3.5-flash-lite" => t("用于截图理解；测试图片输入是否可用。", "For screenshot understanding; test image input."),
+                    _ => "",
+                };
+                if !use_for.is_empty() {
+                    subtle(ui, p, use_for);
+                }
+            }
+            let (route, protocol_docs) = match protocol {
+                "openai-audio" => ("/audio/transcriptions (multipart WAV → JSON text)", "https://developers.openai.com/api/docs/guides/speech-to-text"),
+                "openai-realtime" => ("WebSocket transcription (session.update / audio buffer)", "https://developers.openai.com/api/docs/guides/realtime-transcription"),
+                _ if realtime => ("DashScope WebSocket (run-task / finish-task)", "https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api"),
+                _ => ("/chat/completions", "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"),
+            };
+            subtle(ui, p, route);
+            if segment { subtle(ui, p, t("分段识别在语音片段结束后返回，不等同于实时增量字幕。", "Segment ASR returns text after a speech clip ends, not live partial captions.")); }
+            ui.hyperlink_to(t("接口协议说明", "Protocol documentation"), protocol_docs);
             if model == "mimo-v2.5-asr" {
                 subtle(ui, p, t("分段识别为 Beta，整句返回。需要逐字字幕可选择云端流式。", "Segment ASR is in beta. Choose cloud streaming for live partial captions."));
             }
@@ -587,6 +666,22 @@ mod tests {
                 .steps
                 .iter()
                 .all(|(a, b)| !a.is_empty() && !b.is_empty()));
+        }
+        for endpoint in [
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://api.openai.com/v1",
+            "wss://api.openai.com/v1/realtime?intent=transcription",
+            "https://api.groq.com/openai/v1",
+            "https://api.siliconflow.cn/v1",
+        ] {
+            let support = guide(endpoint, endpoint.starts_with("wss:"));
+            assert!(support.console.is_some());
+            assert!(support.docs.starts_with("https://"));
+            assert!(key_page(endpoint).is_some());
+            assert!(support
+                .steps
+                .iter()
+                .all(|(zh, en)| !zh.is_empty() && !en.is_empty()));
         }
         let custom = "https://relay.invalid/api.deepseek.com/v1";
         assert!(key_page(custom).is_none() && guide(custom, false).console.is_none());
