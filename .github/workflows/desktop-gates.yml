@@ -27,7 +27,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install locked dependencies and patches (Linux CPU smoke)
+        if: runner.os == 'Linux'
+        env:
+          # The pinned onnxruntime-node installer otherwise fetches an optional CUDA archive.
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+        run: npm ci
       - name: Install locked dependencies and patches
+        if: runner.os != 'Linux'
         run: npm ci
       - name: Typecheck
         run: npm run typecheck

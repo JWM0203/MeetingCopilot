@@ -581,3 +581,34 @@ describe('chatStream (mock OpenAI-compatible server)', () => {
     expect(deltas.join('').length).toBeLessThan('建议这样回答'.length);
   });
 });
+
+describe('optional brief transcript answers', () => {
+  it.each(['segment', 'continuous'] as const)('replaces length and expansion instructions in %s mode', (mode) => {
+    const input = { mode, question: 'Tell me about a time you handled a conflict.', recentTranscript: [] };
+    const legacy = buildAnswerMessages(input);
+    expect(legacy).toEqual(buildAnswerMessages({ ...input, transcriptAnswerStyle: 'standard' }));
+    expect(legacy[0].content).toContain('150-350');
+    const brief = buildAnswerMessages({ ...input, transcriptAnswerStyle: 'brief' });
+    expect(brief[0].content).toContain('60 个汉字');
+    expect(brief[0].content).toContain('先给结论');
+    expect(brief[0].content).not.toMatch(/150-350|STAR/);
+    expect(brief.at(-1)?.content).not.toContain('STAR');
+  });
+
+  it('keeps English brief prewarm byte-identical to the real answer prompt', () => {
+    const prefix = buildStablePrefix('R', 'J', 'english', 'brief');
+    const warm = buildPrewarmMessages(prefix);
+    const actual = buildAnswerMessages({
+      mode: 'segment', recentTranscript: [], resume: 'R', jd: 'J',
+      answerLang: 'english', transcriptAnswerStyle: 'brief',
+    });
+    expect(warm[0]).toEqual(actual[0]);
+    expect(actual[0].content).toContain('40 个英文单词');
+    expect(actual[0].content).toContain('【英文】');
+  });
+
+  it.each(['free', 'translate'] as const)('does not change %s mode', (mode) => {
+    const input = { mode, freeQuestion: 'Which model are you?', question: 'Hello', recentTranscript: [] };
+    expect(buildAnswerMessages({ ...input, transcriptAnswerStyle: 'brief' })).toEqual(buildAnswerMessages(input));
+  });
+});

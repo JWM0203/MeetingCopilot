@@ -66,6 +66,7 @@ export function defaultSettings(platform: string = process.platform): SettingsFi
       // Official Flash defaults to thinking; the adapter explicitly disables it.
       model: 'deepseek-flash',
       answerLang: 'chinese',
+      transcriptAnswerStyle: 'standard',
       answerWithVision: false,
     },
     vision: {},
@@ -128,9 +129,14 @@ function mergeWithDefaults(raw: Partial<SettingsFile>, defaults: SettingsFile): 
   return {
     version: 2,
     onboarding: { ...defaults.onboarding, ...raw.onboarding, schemaVersion: 1 },
-    llm: { ...defaults.llm, ...raw.llm, model: migrateDeepSeekModel(
-      raw.llm?.baseUrl ?? defaults.llm.baseUrl, raw.llm?.model ?? defaults.llm.model,
-    ) },
+    llm: {
+      ...defaults.llm,
+      ...raw.llm,
+      transcriptAnswerStyle: raw.llm?.transcriptAnswerStyle === 'brief' ? 'brief' : 'standard',
+      model: migrateDeepSeekModel(
+        raw.llm?.baseUrl ?? defaults.llm.baseUrl, raw.llm?.model ?? defaults.llm.model,
+      ),
+    },
     vision: { ...defaults.vision, ...raw.vision },
     rag: normalizeRagSettings(raw.rag),
     asr: {
@@ -336,7 +342,10 @@ export class SettingsStore {
     if (patch.rag !== undefined) validateRagPatch(patch.rag);
     if (patch.ui?.stealth !== undefined && typeof patch.ui.stealth !== 'boolean') throw new TypeError('Next-launch protection must be boolean');
     if (patch.llm) {
-      const { apiKey, ...rest } = patch.llm;
+      const { apiKey, transcriptAnswerStyle, ...rest } = patch.llm;
+      if (transcriptAnswerStyle !== undefined) {
+        this.data.llm.transcriptAnswerStyle = transcriptAnswerStyle === 'brief' ? 'brief' : 'standard';
+      }
       Object.assign(this.data.llm, stripUndefined(rest));
       if (apiKey !== undefined) {
         this.writeKey(this.data.llm, apiKey, rest.verification !== undefined);
@@ -448,6 +457,7 @@ export class SettingsStore {
         baseUrl: d.llm.baseUrl,
         model: d.llm.model,
         answerLang: d.llm.answerLang,
+        transcriptAnswerStyle: d.llm.transcriptAnswerStyle,
         answerWithVision: !!d.llm.answerWithVision,
         apiKeySet: !!d.llm.apiKeyEnc,
         providerId: d.llm.providerId,
