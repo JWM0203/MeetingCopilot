@@ -33,6 +33,9 @@ jobs:
         run: npm run typecheck
       - name: Unit tests (no provider credentials)
         run: npm test
+      - name: Install pinned NumPy for real sidecar boot unit test (no models)
+        run: |
+          python -m pip --isolated --disable-pip-version-check --no-input install --only-binary=:all: numpy==2.4.6
       - name: Python sidecar unit tests (no models)
         run: npm run test:python
       - name: Build
