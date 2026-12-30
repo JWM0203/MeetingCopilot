@@ -26,7 +26,7 @@ jobs:
             cpu: x86_64
             arch: x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 100
     env:
       MC_MAC_ARCH: ${{ matrix.cpu }}
       ARCH: ${{ matrix.arch }}
@@ -101,6 +101,31 @@ jobs:
           print("Verified 48 frames from the packaged app.")
           PY
           (cd dist && shasum -a 256 *.zip *.dmg)
+      - name: Opt-in branch cold-install and offline local ASR gate
+        if: github.ref_name == 'codex/release-native-local-asr'
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B native/src/asr/test_prefetch.py
+          export MC_NATIVE_HOME="$RUNNER_TEMP/mc-local-asr-clean"
+          export HF_HOME="$MC_NATIVE_HOME/hf-cache"
+          export MODELSCOPE_CACHE="$MC_NATIVE_HOME/ms-cache"
+          exe="$RUNNER_TEMP/Applications/MeetingCopilot.app/Contents/MacOS/MeetingCopilot"
+          trap 'tail -100 "$MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" || true' EXIT
+          if [[ "$MC_MAC_ARCH" == arm64 ]]; then
+            model=paraformer-zh-streaming
+            group=funasr
+          else
+            model=whisper
+            group=whisper
+          fi
+          "$exe" --install-local-asr-test "$model" --allow-downloads --cpu-only
+          receipt=( "$MC_NATIVE_HOME/asr-runtime-v1/ready/$model/"*.json )
+          generation=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "${receipt[0]}")
+          py="$MC_NATIVE_HOME/asr-runtime-v1/$group/$generation/python/bin/python3"
+          test -x "$py"
+          MC_ASR_OFFLINE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$exe" --verify-local-asr "$model" "$py"
       - uses: actions/upload-artifact@v4
         with:
           name: native-macos-${{ matrix.arch }}

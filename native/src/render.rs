@@ -240,7 +240,12 @@ impl eframe::App for Desk {
         // Poll slow background work without keeping an idle window animated.
         let delay =
             if self.active.is_empty() && !self.inputs.iter().any(|i| i.active() || i.stopping) {
-                if self.dirty != 0 || self.probe_busy || self.shot_busy || self.page.is_some() {
+                if self.dirty != 0
+                    || self.probe_busy
+                    || self.local_install.running()
+                    || self.shot_busy
+                    || self.page.is_some()
+                {
                     200
                 } else {
                     950

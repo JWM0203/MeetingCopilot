@@ -15,7 +15,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -29,6 +29,8 @@ jobs:
         run: cargo +1.95.0 clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Whisper language selection without weights
         run: python -B native/src/asr/test_whisper_language.py
+      - name: Test local installer cache guards without network
+        run: python -B native/src/asr/test_prefetch.py
       - name: Test, build installer and check the portable file list
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
@@ -46,6 +48,34 @@ jobs:
         env:
           PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
         run: ./native/test-installer-shortcut.ps1 -PackageDirectory $env:PACKAGE_DIRECTORY
+      - name: Opt-in branch cold-install and offline local ASR gate
+        if: github.head_ref == 'codex/release-native-local-asr'
+        timeout-minutes: 40
+        env:
+          PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'mc-local-asr-package'
+          $archive = Get-ChildItem -LiteralPath $env:PACKAGE_DIRECTORY -Filter '*.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $dest
+          $exe = Join-Path $dest 'MeetingCopilot.exe'
+          $env:MC_NATIVE_HOME = Join-Path $env:RUNNER_TEMP 'mc-local-asr-clean'
+          $env:HF_HOME = Join-Path $env:MC_NATIVE_HOME 'hf-cache'
+          $env:MODELSCOPE_CACHE = Join-Path $env:MC_NATIVE_HOME 'ms-cache'
+          try {
+            $install = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @('--install-local-asr-test','paraformer-zh-streaming','--allow-downloads','--cpu-only')
+            if ($install.ExitCode -ne 0) { throw "Install exit code $($install.ExitCode)" }
+            $receipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/paraformer-zh-streaming/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+            $py = Join-Path $env:MC_NATIVE_HOME "asr-runtime-v1/funasr/$($receipt.generation)/python/python.exe"
+            if (-not (Test-Path -LiteralPath $py)) { throw 'Missing verified runtime' }
+            $env:MC_ASR_OFFLINE = '1'
+            $env:HF_HUB_OFFLINE = '1'
+            $env:TRANSFORMERS_OFFLINE = '1'
+            $verify = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @('--verify-local-asr','paraformer-zh-streaming',('"' + $py + '"'))
+            if ($verify.ExitCode -ne 0) { throw "Offline verification exit code $($verify.ExitCode)" }
+          } finally {
+            Get-Content "$env:MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" -Tail 100 -ErrorAction SilentlyContinue
+          }
       - name: Upload verified Windows packages
         uses: actions/upload-artifact@v4
         with:

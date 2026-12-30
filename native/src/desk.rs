@@ -130,6 +130,7 @@ pub struct Desk {
     pub scroll_answer: bool,
     pub updates: crate::updates::Check,
     pub probe_busy: bool,
+    pub local_install: meeting_copilot_native::asr_install::Install,
     pub sample_run: bool,
     pub glass: Option<bool>,
     pub outline: Option<(i32, i32, i32)>,
@@ -256,6 +257,7 @@ impl Desk {
             scroll_answer: true,
             updates: Default::default(),
             probe_busy: false,
+            local_install: Default::default(),
             sample_run: false,
             quitting: false,
             glass: None,
@@ -1194,6 +1196,7 @@ impl Desk {
     }
     pub fn poll(&mut self) {
         self.updates.poll();
+        self.local_install.poll();
         let t = now();
         if self.page == Some(Page::Audio) && self.draft.output != self.preview_output {
             self.preview_output = self.draft.output.clone();

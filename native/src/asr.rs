@@ -33,7 +33,16 @@ use std::{
     thread,
     time::Instant,
 };
-pub use trial::transcribe_sample;
+pub use trial::{transcribe_sample, verify_local_sample};
+
+pub fn existing_local_python(id: &str) -> Option<std::path::PathBuf> {
+    let model = if id == "whisper" {
+        Model::Whisper
+    } else {
+        Model::parse(id).ok()?
+    };
+    model.python("").ok().filter(|p| p.is_file())
+}
 
 type Stop = Arc<AtomicBool>;
 pub struct Capture(Stop);

@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod asr;
+pub mod asr_install;
 #[cfg(windows)]
 pub mod child_job;
 pub mod data;
