@@ -1,0 +1,266 @@
+name: Publish verified MeetingCopilot Native 0.3.2 once
+on:
+  push:
+    branches: ['codex/publish-native-0.3.2-verified']
+    paths: ['.github/workflows/native-release-0.3.2-verified.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: meetingcopilot-native-release-0.3.2-once
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'JWM0203/MeetingCopilot'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: native-v0.3.2
+      TARGET: ec78e3167ddf1f7d13d436741d95584100e7c1dd
+      PRODUCT_HEAD: e689b73323d465bd2c5027335dd247ee40bc1db1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify approved target, no existing release, and fixed successful artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" == codex/publish-native-0.3.2-verified ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TARGET" ]]
+          existing_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          existing_release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          [[ -z "$existing_tag" && -z "$existing_release" ]]
+          git fetch --no-tags --depth=1 origin "$PRODUCT_HEAD"
+          git fetch --no-tags --depth=1 origin "$TARGET"
+          [[ "$(git diff --name-only "$PRODUCT_HEAD" "$TARGET")" == .github/workflows/desktop-gates.yml ]]
+          git diff --exit-code "$PRODUCT_HEAD" "$TARGET" -- native tools resources build shared requirements-funasr.txt requirements-moss.txt
+          for job in 163196205616 163195989476 163205468046; do
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$job" --jq .conclusion)" == success ]]
+          done
+          mkdir -p release-check
+          for id in 18231538870 18232883647 18232169212; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "release-check/$id.json"
+          done
+          python3 - <<'PY'
+          import json, pathlib, os
+          fixed = {
+              18231538870: ("MeetingCopilot-Native-Windows-preview", 52729818163,
+                            "a6ec543071a25984bd1120f27632dffe72121c071031e3a5d972e3dc86a800d5"),
+              18232883647: ("native-macos-arm64", 52729752459,
+                            "a1bb5806728422666b7a2def73a0646bd516922e20a2a5e492e697b211181f41"),
+              18232169212: ("native-macos-x64", 52729752459,
+                            "a9db964391cf1be6596995d7f91c4a2e556eaca6d15142cab6537abbe654d531"),
+          }
+          for artifact_id, (name, run, digest) in fixed.items():
+              a=json.loads(pathlib.Path(f"release-check/{artifact_id}.json").read_text())
+              assert a["id"] == artifact_id and a["name"] == name and not a["expired"]
+              assert a["workflow_run"]["id"] == run
+              assert a["workflow_run"]["head_sha"] == os.environ["PRODUCT_HEAD"]
+              assert a["digest"] == "sha256:" + digest
+              print("Verified artifact provenance", artifact_id, name, digest)
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: MeetingCopilot-Native-Windows-preview
+          path: release-check/windows
+          github-token: ${{ github.token }}
+          repository: JWM0203/MeetingCopilot
+          run-id: 52729818163
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos-arm64
+          path: release-check/arm
+          github-token: ${{ github.token }}
+          repository: JWM0203/MeetingCopilot
+          run-id: 52729752459
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos-x64
+          path: release-check/intel
+          github-token: ${{ github.token }}
+          repository: JWM0203/MeetingCopilot
+          run-id: 52729752459
+      - name: Verify the six approved package bytes, version and exact release whitelist
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir publish
+          python3 - <<'PY'
+          import hashlib, pathlib, re, shutil, zipfile, plistlib
+          root=pathlib.Path("release-check")
+          out=pathlib.Path("publish")
+          base="MeetingCopilot-Native-0.3.2"
+          fixed={
+              "arm": {
+                  f"{base}-macos-arm64.zip": "fd7744f916d4b521ff975d0488e828cfa21baf1dc9d6ca243bbe12e00481556f",
+                  f"{base}-macos-arm64.dmg": "573fa83c935475acbdfe70d8f93b0cdb3657be6875ed5deba76dead3e243e8c3"},
+              "intel": {
+                  f"{base}-macos-x64.zip": "ac17ee87f300367d03dfb1d19897bd7ae63777550f21b3765ffe1e3ad6673719",
+                  f"{base}-macos-x64.dmg": "4523dc96c8b793e332311c169753ab38aa3354c7a99d4c12d9740b461788d70f"}
+          }
+          def single(where,name):
+              hits=list(where.rglob(name))
+              assert len(hits)==1, (name,hits)
+              return hits[0]
+          def sha(path):
+              h=hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda:f.read(1024*1024),b""):h.update(chunk)
+              return h.hexdigest()
+          win_names={f"{base}-win-x64.zip", f"{base}-win-x64-setup.exe"}
+          win_manifest=single(root/"windows","SHA256SUMS.txt")
+          win={}
+          for line in win_manifest.read_text().splitlines():
+              m=re.fullmatch(r"([a-fA-F0-9]{64})\s+([^/\\]+)",line.strip())
+              assert m,line
+              digest,name=m.groups()
+              assert name not in win
+              win[name]=digest.lower()
+          assert set(win)==win_names,win
+          # Independently materialized the fixed Windows artifact first and
+          # compared its actual package hashes with its embedded CI manifest.
+          assert win=={
+              f"{base}-win-x64.zip":"82bb552507ee6cb49b0402a25a48fabe98fcf9758e0d7ae623e7fbc8050cfcba",
+              f"{base}-win-x64-setup.exe":"b6e5667d5fab8827da6268357f6d136aa7c7c1144ab901de97732a91076b5f4b",
+          }
+          fixed["windows"]=win
+          fixed_sizes={
+              f"{base}-win-x64.zip":6151345, f"{base}-win-x64-setup.exe":4630964,
+              f"{base}-macos-arm64.zip":6443313, f"{base}-macos-arm64.dmg":7392567,
+              f"{base}-macos-x64.zip":6629824, f"{base}-macos-x64.dmg":7591903,
+          }
+          expected_files={}
+          for area, files in fixed.items():
+              for name, digest in files.items():
+                  src=single(root/area,name)
+                  assert sha(src)==digest,name
+                  assert src.stat().st_size==fixed_sizes[name],name
+                  dest=out/name
+                  shutil.copyfile(src,dest)
+                  assert sha(dest)==digest
+                  expected_files[name]=digest
+                  print(f"{name} | {dest.stat().st_size} bytes | SHA256 {digest}")
+          expected_win_zip={
+              "MeetingCopilot.exe","LICENSE-Sonora.txt","LICENSE",
+              "requirements-funasr.txt","requirements-moss.txt",
+              "tools/funasr_stream_server.py","tools/funasr_device.py",
+              "tools/moss_asr_server.py","tools/moss_asr_utils.py",
+          }
+          with zipfile.ZipFile(out/f"{base}-win-x64.zip") as z:
+              files={i.filename.replace("\\","/") for i in z.infolist() if not i.is_dir()}
+              assert files==expected_win_zip, files
+              with z.open("MeetingCopilot.exe") as f:
+                  assert f.read(2)==b"MZ"
+          with (out/f"{base}-win-x64-setup.exe").open("rb") as f:
+              assert f.read(2)==b"MZ"
+          for arch in ("arm64","x64"):
+              with zipfile.ZipFile(out/f"{base}-macos-{arch}.zip") as z:
+                  files={i.filename for i in z.infolist() if not i.is_dir()}
+                  info=plistlib.loads(z.read("MeetingCopilot.app/Contents/Info.plist"))
+                  assert info["CFBundleShortVersionString"]=="0.3.2"
+                  assert info["CFBundleVersion"]=="0.3.2"
+                  assert "MeetingCopilot.app/Contents/MacOS/MeetingCopilot" in files
+                  assert "MeetingCopilot.app/Contents/Frameworks/libMeetingBridge.dylib" in files
+                  assert "MeetingCopilot.app/Contents/Resources/tools/funasr_stream_server.py" in files
+                  assert not any(x.endswith(("model.pt","python.exe","opengl32.dll","libgallium_wgl.dll")) for x in files)
+              with (out/f"{base}-macos-{arch}.dmg").open("rb") as f:
+                  f.seek(-512,2)
+                  assert f.read(4)==b"koly",arch
+          assert len(expected_files)==6
+          (out/"SHA256SUMS.txt").write_text("".join(f"{v}  {k}\n" for k,v in sorted(expected_files.items())),encoding="ascii")
+          assert set(p.name for p in out.iterdir())==set(expected_files)|{"SHA256SUMS.txt"}
+          print("Six verified packages and one checksum manifest, with no QA artifacts.")
+          PY
+      - name: Prepare factual bilingual release notes
+        shell: bash
+        run: |
+          cat > release-notes.md <<'NOTES'
+          ## 0.3.2 · Native desktop / 原生桌面版
+
+          - 修复 macOS CoreAudio 启动兼容问题；Windows、Apple Silicon、Intel Mac 提供对应安装包。
+          - 右上角新增爱心入口，可查看微信／支付宝作者支持二维码。更新检测可选择提醒 Beta，默认仅检查正式版，下载由用户决定。
+          - 轻量包新增一键本地 ASR：Python、推理依赖与权重按需安装，支持取消、重试、离线试转写和缓存复用。默认本地模型 Fun-ASR-Nano，另有中文流式 Paraformer、Whisper 和实验性 MOSS。FunASR 默认 ModelScope，也可主动选用模型作者在 Hugging Face 的同权重固定镜像（逐文件 SHA-256 校验，不自动换源）。Nano 模型文件约 2.15 GB，推理依赖另计；建议 CPU／Mac 预留 10 GB，Windows CUDA 20 GB。
+
+          **验收范围：** 集成 Windows、Mac ARM 与 Intel 安装包已验证，52 帧离线 UI 演示通过。Windows CI 使用相同已安装 exe 的测试专用 Mesa 软件渲染（宿主硬件 OpenGL 受限；Mesa 不随包发布）。Windows x64 实测 Nano／Paraformer 官方 HF 镜像、CPU、离线推理及共享运行环境；Apple Silicon 实测 ModelScope Nano／Paraformer、MPS 和共享环境；Intel Mac 实测 Whisper CPU。候选 Windows Nano 镜像再次真实验收通过；Windows 默认 ModelScope Nano 完整冷装另有进行中的有限时验证。CUDA 实体显卡、MOSS 实际推理、真实会议音频、人工 GUI 点击完整安装尚未实测。Sonoma 启动修复已独立验证源代码兼容性；未在旧系统重新实测本次集成 DMG。Windows 安装包未签名，Mac 使用 ad hoc 签名、未公证。
+
+          ## English
+
+          - macOS CoreAudio startup compatibility fix; native Windows x64, Apple silicon and Intel Mac packages.
+          - Offline author-support heart with WeChat Pay / Alipay QR codes. Optional Beta notifications; stable-only by default and downloads remain manual.
+          - Optional local ASR setup inside the lightweight app: isolated Python, inference dependencies and weights on demand, cancellation/retry, cache reuse and real offline sample verification. Fun-ASR-Nano remains the default local model; Paraformer Chinese streaming, Whisper and experimental MOSS are available. ModelScope is the default for FunASR; users may explicitly choose the publisher's matching, revision-pinned Hugging Face checkpoint with per-file SHA-256 verification. No silent source switching. Nano model files are about 2.15 GB, inference dependencies extra.
+
+          **Test scope:** Windows and both Mac package architectures passed candidate checks and 52 offline UI frames. Windows runner hardware OpenGL was unavailable; the same installed executable rendered through test-only Mesa, not shipped. Windows CPU publisher-mirror Nano/Paraformer offline decoding and runtime sharing, Apple silicon MPS ModelScope Nano/Paraformer sharing, and Intel Mac CPU Whisper were verified. The candidate Windows Nano mirror was verified again. Default Windows ModelScope Nano cold setup has a separate bounded test still pending at release time. Physical CUDA, MOSS inference, real meeting audio, actual GUI-install clicks and a new integrated DMG run on older Sonoma were not claimed; the Sonoma source compatibility fix was verified separately. Windows is unsigned; Mac has an ad hoc signature and is not notarized.
+
+          See the [integration verification matrix](https://github.com/JWM0203/MeetingCopilot/pull/20) and [local ASR evidence](https://github.com/JWM0203/MeetingCopilot/pull/19). Verify downloads with SHA256SUMS.txt.
+          NOTES
+      - name: Create release draft and verify every uploaded asset before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TARGET" ]]
+          existing_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          existing_release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          [[ -z "$existing_tag" && -z "$existing_release" ]]
+          gh release create "$TAG" publish/* --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "MeetingCopilot Native 0.3.2" --notes-file release-notes.md --draft
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\")" > draft.json
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          d=json.loads(pathlib.Path("draft.json").read_text())
+          assert d["tag_name"]==os.environ["TAG"] and d["target_commitish"]==os.environ["TARGET"]
+          assert d["draft"] and not d["prerelease"]
+          expected={p.name:p for p in pathlib.Path("publish").iterdir()}
+          assets=d["assets"]
+          assert len(assets)==7 and {a["name"] for a in assets}==set(expected)
+          for a in assets:
+              p=expected[a["name"]]
+              assert a["state"]=="uploaded" and a["size"]==p.stat().st_size
+              assert a["digest"]=="sha256:"+hashlib.sha256(p.read_bytes()).hexdigest(),a["name"]
+              print("Verified draft asset",a["name"],a["size"],a["digest"])
+          pathlib.Path("release-id").write_text(str(d["id"]))
+          PY
+          echo "Draft verified; all seven exact assets and the target are correct."
+      - name: Publish stable release and verify public downloads byte-for-byte
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$TARGET" ]]
+          id="$(cat release-id)"
+          # Draft creation may or may not create the tag yet. Never overwrite
+          # a competing tag. If it exists it must point at the same target.
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")"
+          [[ -z "$existing" || "$existing" == "$TARGET" ]]
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -F prerelease=false -f make_latest=true > published.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > public.json
+          ref_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
+          [[ "$ref_sha" == "$TARGET" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$TAG" ]]
+          mkdir public-downloads
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, urllib.request
+          d=json.loads(pathlib.Path("public.json").read_text())
+          assert d["id"]==int(pathlib.Path("release-id").read_text())
+          assert d["tag_name"]==os.environ["TAG"] and not d["draft"] and not d["prerelease"]
+          publish=pathlib.Path("publish")
+          public=pathlib.Path("public-downloads")
+          expected={p.name:p for p in publish.iterdir()}
+          assert len(d["assets"])==7 and {a["name"] for a in d["assets"]}==set(expected)
+          for a in d["assets"]:
+              name=a["name"]
+              path=expected[name]
+              sha=hashlib.sha256(path.read_bytes()).hexdigest()
+              assert a["digest"]=="sha256:"+sha and a["size"]==path.stat().st_size
+              url=a["browser_download_url"]
+              assert url.startswith("https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/")
+              dest=public/name
+              with urllib.request.urlopen(url,timeout=60) as src,dest.open("wb") as dst:
+                  while True:
+                      chunk=src.read(1024*1024)
+                      if not chunk: break
+                      dst.write(chunk)
+              assert dest.stat().st_size==path.stat().st_size
+              assert hashlib.sha256(dest.read_bytes()).hexdigest()==sha
+              print(name,dest.stat().st_size,sha,url)
+          print("Public stable release verified:",d["html_url"])
+          PY
