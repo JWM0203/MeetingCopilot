@@ -632,6 +632,8 @@ fn install_packages(
             "ctranslate2==4.7.1",
             "numpy==2.4.6",
             "huggingface-hub==0.36.0",
+            "av==16.0.1",
+            "onnxruntime==1.23.2",
         ]);
         return run(c, stop, log, 3600, "DEPENDENCIES");
     }
@@ -669,7 +671,16 @@ fn install_packages(
     c.arg(PY_INDEX);
     if model == Model::Moss {
         // This is the same reviewed upstream revision as the manual requirements.
-        c.args(["numpy==2.4.6","websockets==16.1","transformers==5.6.0","moss-transcribe-diarize @ https://codeload.github.com/OpenMOSS/MOSS-Transcribe-Diarize/zip/40cf8549c6b5634ba36b7e817cf523b5ad400c2e#sha256=100c39db27db4957cdd7403c11ae22eeba166324920262a92412362a065e6d02"]);
+        // Pin key binary dependencies to published CPython 3.11 wheels
+        // for both Windows x64 and Apple Silicon. Newer PyAV/librosa
+        // releases no longer support Python 3.11.
+        c.args([
+            "numpy==2.4.6", "websockets==16.1", "transformers==5.6.0",
+            "tokenizers==0.22.2", "huggingface-hub==1.5.0",
+            "av==16.0.1", "librosa==0.11.0", "numba==0.68.1", "llvmlite==0.50.0",
+            "safetensors==0.8.0", "soundfile==0.14.0", "soxr==1.2.0",
+            "moss-transcribe-diarize @ https://codeload.github.com/OpenMOSS/MOSS-Transcribe-Diarize/zip/40cf8549c6b5634ba36b7e817cf523b5ad400c2e#sha256=100c39db27db4957cdd7403c11ae22eeba166324920262a92412362a065e6d02",
+        ]);
     } else {
         c.args([
             "funasr==1.3.14",
@@ -682,7 +693,7 @@ fn install_packages(
     run(c, stop, log, 3600, "DEPENDENCIES")
 }
 
-fn disk_space(path: &Path, model: Model) -> Result<()> {
+fn disk_space(path: &Path, required: u64) -> Result<()> {
     // Conservative budget for the first installation, including scratch space
     // while pip unpacks large backend wheels. Existing runtime verification is
     // intentionally allowed without demanding unused installation space.
@@ -726,13 +737,7 @@ fn disk_space(path: &Path, model: Model) -> Result<()> {
             .ok_or("DISK_CHECK")?
             .saturating_mul(1024)
     };
-    if available
-        < if model == Model::Whisper {
-            6_000_000_000
-        } else {
-            15_000_000_000
-        }
-    {
+    if available < required {
         Err("INSUFFICIENT_DISK")
     } else {
         Ok(())
@@ -794,6 +799,7 @@ fn install(
                 .unwrap_or("")
                 .to_owned();
             if valid_generation(&generation) {
+                disk_space(&root(), 3_000_000_000)?;
                 let reuse = fetch_weights(model, &py, stop, &log, tx).and_then(|_| {
                     progress(tx, Phase::Test);
                     verify(model, &py, stop, &log)
@@ -809,7 +815,13 @@ fn install(
     if !model.automatic_supported() {
         return Err("UNSUPPORTED");
     }
-    disk_space(&root(), model)?;
+    let required = match model {
+        Model::Whisper => 6_000_000_000,
+        _ if !cpu && use_nvidia() => 15_000_000_000,
+        Model::Moss => 12_000_000_000,
+        _ => 8_000_000_000,
+    };
+    disk_space(&root(), required)?;
 
     let asset = bootstrap().ok_or("UNSUPPORTED")?;
     let generation = uuid::Uuid::new_v4().to_string();

@@ -1330,63 +1330,6 @@ impl Desk {
     }
 }
 
-#[cfg(test)]
-mod catalog_tests {
-    use super::*;
-    #[test]
-    fn provider_guide_needs_exact_model_endpoint_and_capability() {
-        let mut cfg = Config::default();
-        cfg.text.url = " HTTPS://API.DEEPSEEK.COM/v1/// ".into();
-        assert_eq!(service_name(&cfg, 1, true), "DeepSeek Flash");
-        cfg.text.model = "deepseek-flash-custom".into();
-        assert_eq!(service_name(&cfg, 1, true), "Custom");
-        cfg.text = cfg.vision.clone();
-        assert!(preset(&cfg.text, TEXT_PRESETS).is_none());
-        cfg.vision.url.push_str("?token=sk-private");
-        assert_eq!(service_name(&cfg, 2, true), "Custom");
-        cfg.text = Endpoint::at(
-            "https://relay.invalid/api.deepseek.com/v1",
-            "deepseek-flash",
-        );
-        assert_eq!(service_name(&cfg, 1, true), "Custom");
-    }
-    #[test]
-    fn native_service_choices_track_the_original_catalog_by_role() {
-        use std::collections::BTreeSet;
-        let original = include_str!("../../shared/providerCatalog.ts");
-        let pattern =
-            regex::Regex::new(r"(?s)capability: '([^']+)'.*?baseUrl: '([^']*)'.*?model: '([^']*)'")
-                .unwrap();
-        let mut expected = BTreeSet::new();
-        for found in pattern.captures_iter(original) {
-            let (_, [role, url, model]) = found.extract();
-            if !url.is_empty() {
-                // Preserve the old Electron catalog. The native preview replaces
-                // the retired MiMo language and vision IDs, leaving ASR alone.
-                let model = match (role, url, model) {
-                    ("text-llm", crate::setup::MIMO, "mimo-v2.5-pro") => "mimo-v2.6-pro",
-                    ("vision", crate::setup::MIMO, "mimo-v2.5") => "mimo-v2.6-flash",
-                    _ => model,
-                };
-                expected.insert((role, url, model));
-            }
-        }
-        let mut actual = BTreeSet::new();
-        for (role, choices) in [
-            ("text-llm", TEXT_PRESETS),
-            ("vision", VISION_PRESETS),
-            ("asr-realtime", REALTIME_PRESETS),
-            ("asr-segment", SEGMENT_PRESETS),
-        ] {
-            for &(_, url, model) in choices {
-                assert!(crate::setup::key_page(url).is_some());
-                actual.insert((role, url, model));
-            }
-        }
-        assert_eq!(expected, actual);
-    }
-}
-
 impl Desk {
     fn local_asr_install_ui(&mut self, ui: &mut Ui, p: Palette, en: bool) {
         use meeting_copilot_native::asr_install::{self, Model, Phase, State};
@@ -1432,8 +1375,8 @@ impl Desk {
                     egui::Checkbox::new(
                         &mut self.local_install.cpu_only,
                         t(
-                            "仅 CPU（GPU 安装失败时可重试）",
-                            "CPU only (retry if GPU setup fails)",
+                            "新装 CPU 版依赖（仍优先复用已验证环境）",
+                            "CPU packages for new runtime (verified existing runtime reused first)",
                         ),
                     ),
                 );
@@ -1488,9 +1431,13 @@ impl Desk {
                 }
             }
             State::Ready(path) => {
-                ui.label(t(
-                    "已通过真实离线试转写。",
-                    "Real offline sample transcription passed.",
+                ui.label(format!(
+                    "{}: {}",
+                    self.local_install.model.map(Model::label).unwrap_or("ASR"),
+                    t(
+                        "已通过真实离线试转写。",
+                        "Real offline sample transcription passed.",
+                    )
                 ));
                 if self.local_install.model == selected
                     && ui
@@ -1520,5 +1467,62 @@ impl Desk {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+    #[test]
+    fn provider_guide_needs_exact_model_endpoint_and_capability() {
+        let mut cfg = Config::default();
+        cfg.text.url = " HTTPS://API.DEEPSEEK.COM/v1/// ".into();
+        assert_eq!(service_name(&cfg, 1, true), "DeepSeek Flash");
+        cfg.text.model = "deepseek-flash-custom".into();
+        assert_eq!(service_name(&cfg, 1, true), "Custom");
+        cfg.text = cfg.vision.clone();
+        assert!(preset(&cfg.text, TEXT_PRESETS).is_none());
+        cfg.vision.url.push_str("?token=sk-private");
+        assert_eq!(service_name(&cfg, 2, true), "Custom");
+        cfg.text = Endpoint::at(
+            "https://relay.invalid/api.deepseek.com/v1",
+            "deepseek-flash",
+        );
+        assert_eq!(service_name(&cfg, 1, true), "Custom");
+    }
+    #[test]
+    fn native_service_choices_track_the_original_catalog_by_role() {
+        use std::collections::BTreeSet;
+        let original = include_str!("../../shared/providerCatalog.ts");
+        let pattern =
+            regex::Regex::new(r"(?s)capability: '([^']+)'.*?baseUrl: '([^']*)'.*?model: '([^']*)'")
+                .unwrap();
+        let mut expected = BTreeSet::new();
+        for found in pattern.captures_iter(original) {
+            let (_, [role, url, model]) = found.extract();
+            if !url.is_empty() {
+                // Preserve the old Electron catalog. The native preview replaces
+                // the retired MiMo language and vision IDs, leaving ASR alone.
+                let model = match (role, url, model) {
+                    ("text-llm", crate::setup::MIMO, "mimo-v2.5-pro") => "mimo-v2.6-pro",
+                    ("vision", crate::setup::MIMO, "mimo-v2.5") => "mimo-v2.6-flash",
+                    _ => model,
+                };
+                expected.insert((role, url, model));
+            }
+        }
+        let mut actual = BTreeSet::new();
+        for (role, choices) in [
+            ("text-llm", TEXT_PRESETS),
+            ("vision", VISION_PRESETS),
+            ("asr-realtime", REALTIME_PRESETS),
+            ("asr-segment", SEGMENT_PRESETS),
+        ] {
+            for &(_, url, model) in choices {
+                assert!(crate::setup::key_page(url).is_some());
+                actual.insert((role, url, model));
+            }
+        }
+        assert_eq!(expected, actual);
     }
 }

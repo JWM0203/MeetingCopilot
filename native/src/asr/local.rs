@@ -172,7 +172,12 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn spawn(mut command: Command, model: Model, stop: &Stop) -> Result<(Self, u16), String> {
+    fn spawn(
+        mut command: Command,
+        model: Model,
+        stop: &Stop,
+        diagnostic: bool,
+    ) -> Result<(Self, u16), String> {
         let whisper = model == Model::Whisper;
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
@@ -183,7 +188,7 @@ impl Process {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(if cfg!(test) {
+            .stderr(if cfg!(test) || diagnostic {
                 Stdio::inherit()
             } else {
                 Stdio::null()
@@ -415,7 +420,7 @@ impl Host {
                 // process starting while the model downloads.
                 cmd.args(["--host", "127.0.0.1", "--port", "0"]);
             }
-            let (process, port) = Process::spawn(cmd, model, stop)?;
+            let (process, port) = Process::spawn(cmd, model, stop, verify_owned)?;
             host.port = port;
             host.process = Some(Mutex::new(process));
         }
