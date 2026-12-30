@@ -130,7 +130,8 @@ impl eframe::App for Desk {
                 let th = if tight { 46. } else { 58. };
                 let main = r(0., 0., main_w, h);
                 let mut base = section(ui, "base", main);
-                if drawer || self.confirming.is_some() || self.rename.is_some() {
+                if drawer || self.confirming.is_some() || self.rename.is_some() || self.support_open
+                {
                     base.disable()
                 }
                 self.header(&mut base, p, r(0., 0., main_w, th), tight);
@@ -194,6 +195,9 @@ impl eframe::App for Desk {
                 if self.rename.is_some() || self.confirming.is_some() {
                     self.dialog(ui, p)
                 }
+                if self.support_open && support::show(ctx, p, self.cfg.ui_en) {
+                    self.support_open = false;
+                }
                 if self.expires > now() && !self.notice.is_empty() {
                     let gal = ui.painter().layout(
                         self.notice.clone(),
@@ -212,7 +216,7 @@ impl eframe::App for Desk {
                     );
                     ui.painter().galley(rc.min + vec2(15., 9.), gal, p.fg)
                 }
-                if !drawer && self.menu.is_none() && !self.hidden {
+                if !drawer && self.menu.is_none() && !self.hidden && !self.support_open {
                     let corner = r(w - 15., h - 15., 15., 15.);
                     let resp = ui
                         .interact(corner, ui.id().with("resize"), Sense::drag())
@@ -372,6 +376,7 @@ impl Desk {
         }
         self.hidden = hidden;
         self.menu = None;
+        self.support_open = false;
         if !hidden {
             ctx.send_viewport_cmd(Cmd::Focus)
         }
@@ -438,6 +443,12 @@ impl Desk {
     fn keys(&mut self, ctx: &egui::Context, light: bool) {
         self.tray_actions(ctx, light);
         if !ctx.input(|i| i.focused) || self.hidden {
+            return;
+        }
+        if self.support_open {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.support_open = false;
+            }
             return;
         }
         if self.menu_keys(ctx) {
@@ -548,6 +559,11 @@ impl Desk {
         ) {
             self.toggle(Menu::More)
         }
+        x -= btn;
+        if support::heart(ui, r(x, y - 16., btn, 32.), p, self.cfg.ui_en) {
+            self.menu = None;
+            self.support_open = true;
+        }
         x -= if wide { 65. } else { btn };
         if button(
             ui,
@@ -562,9 +578,14 @@ impl Desk {
             self.page(Page::Look)
         }
         centre(ui, r(x, y - 16., btn, 32.), "\u{e713}", glyph(16.), p.text);
-        if self.updates.available() {
+        if self.updates.available(self.cfg.check_beta_updates) {
+            let tint = if self.updates.beta_available(self.cfg.check_beta_updates) {
+                rgb(0xe5a348)
+            } else {
+                p.accent
+            };
             ui.painter()
-                .circle_filled(pos2(x + btn - 7., y - 8.), 3., p.accent);
+                .circle_filled(pos2(x + btn - 7., y - 8.), 3., tint);
         }
         if wide {
             text(

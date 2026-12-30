@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## Unreleased / 待发布
+
+- Windows 和 macOS 原生版右上角新增爱心入口，内置原有支付宝、微信支付二维码，不联网、不弹出打赏请求。
+- 「设置 → 其他 → 软件更新」可选择同时提醒 Beta；默认只检查正式版。测试版明确标注，始终由用户决定是否下载，不自动安装。
+- 修复旧版 macOS CoreAudio 描述符初始化导致的启动崩溃，保持原音频设备范围。
+- Added an offline author-support heart with Alipay and WeChat Pay codes, opt-in Beta update notifications (manual downloads only), and a macOS CoreAudio startup compatibility fix.
+
 ## 0.3.0 · Rust + Remote Control / 手机遥控
 
 [Release / 下载](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [使用指南](docs/remote-control/README.zh-CN.md) · [Guide](docs/remote-control/README.md) · [Validation](docs/remote-control/VALIDATION.md)

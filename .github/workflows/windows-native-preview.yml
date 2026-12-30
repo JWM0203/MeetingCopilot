@@ -54,4 +54,8 @@ jobs:
             ${{ steps.package.outputs.path }}/*-setup.exe
             ${{ steps.package.outputs.path }}/*.zip
             ${{ steps.package.outputs.path }}/SHA256SUMS.txt
+            ${{ runner.temp }}/mc-feature-frames/48.png
+            ${{ runner.temp }}/mc-feature-frames/49.png
+            ${{ runner.temp }}/mc-feature-frames/50.png
+            ${{ runner.temp }}/mc-feature-frames/51.png
           if-no-files-found: error

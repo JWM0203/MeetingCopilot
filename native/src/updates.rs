@@ -32,6 +32,7 @@ struct Asset {
 pub struct Update {
     pub version: Version,
     pub page: String,
+    pub beta: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,38 +48,51 @@ type Outcome = Result<Option<Update>, Failure>;
 pub enum Check {
     #[default]
     Idle,
-    Checking(Receiver<Outcome>),
-    Finished(Outcome),
+    Checking(Receiver<Outcome>, bool),
+    Finished(Outcome, bool),
 }
 
 impl Check {
-    pub fn start(&mut self) {
-        if matches!(self, Self::Checking(_)) {
+    pub fn start(&mut self, include_beta: bool) {
+        if matches!(self, Self::Checking(..)) {
             return;
         }
         let (tx, rx) = mpsc::channel();
         *self = match std::thread::Builder::new()
             .name("release-check".into())
             .spawn(move || {
-                let _ = tx.send(check());
+                let _ = tx.send(check(include_beta));
             }) {
-            Ok(_) => Self::Checking(rx),
-            Err(_) => Self::Finished(Err(Failure::Network)),
+            Ok(_) => Self::Checking(rx, include_beta),
+            Err(_) => Self::Finished(Err(Failure::Network), include_beta),
         };
     }
 
     pub fn poll(&mut self) {
-        if let Self::Checking(rx) = self {
+        if let Self::Checking(rx, include_beta) = self {
             match rx.try_recv() {
-                Ok(result) => *self = Self::Finished(result),
+                Ok(result) => *self = Self::Finished(result, *include_beta),
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => *self = Self::Finished(Err(Failure::Network)),
+                Err(TryRecvError::Disconnected) => {
+                    *self = Self::Finished(Err(Failure::Network), *include_beta)
+                }
             }
         }
     }
 
-    pub fn available(&self) -> bool {
-        matches!(self, Self::Finished(Ok(Some(_))))
+    pub fn channel(&self) -> Option<bool> {
+        match self {
+            Self::Idle => None,
+            Self::Checking(_, beta) | Self::Finished(_, beta) => Some(*beta),
+        }
+    }
+
+    pub fn available(&self, include_beta: bool) -> bool {
+        matches!(self, Self::Finished(Ok(Some(_)), beta) if *beta == include_beta)
+    }
+
+    pub fn beta_available(&self, include_beta: bool) -> bool {
+        include_beta && matches!(self, Self::Finished(Ok(Some(update)), true) if update.beta)
     }
 }
 
@@ -94,17 +108,15 @@ fn platform_suffix() -> &'static str {
     }
 }
 
-fn candidate(release: Release, current: &Version) -> Option<Update> {
+fn candidate(release: Release, current: &Version, include_beta: bool) -> Option<Update> {
     let tag = &release.tag_name;
     let number = tag
         .strip_prefix("native-v")
         .or_else(|| tag.strip_prefix('v'))
         .unwrap_or(tag);
     let version = Version::parse(number).ok()?;
-    if release.draft
-        || (current.pre.is_empty() && (release.prerelease || !version.pre.is_empty()))
-        || !version.cmp_precedence(current).is_gt()
-    {
+    let beta = release.prerelease || !version.pre.is_empty();
+    if release.draft || (!include_beta && beta) || !version.cmp_precedence(current).is_gt() {
         return None;
     }
     // Match native packages, including the version, platform and architecture.
@@ -116,20 +128,24 @@ fn candidate(release: Release, current: &Version) -> Option<Update> {
         );
         let setup = format!("{base}-setup.exe");
         let zip = format!("{base}.zip");
+        let dmg = format!("{base}.dmg");
         release.assets.iter().any(|a| {
             a.state == "uploaded"
                 && a.size > 0
-                && ((cfg!(windows) && a.name == setup) || a.name == zip)
+                && ((cfg!(windows) && a.name == setup)
+                    || (cfg!(target_os = "macos") && a.name == dmg)
+                    || a.name == zip)
         })
     });
     // Use only the validated SemVer tag under the fixed project origin.
     available.then(|| Update {
         version,
         page: format!("{TAG_PAGE}{tag}"),
+        beta,
     })
 }
 
-fn check() -> Outcome {
+fn check(include_beta: bool) -> Outcome {
     let client = Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -141,10 +157,11 @@ fn check() -> Outcome {
         &client,
         API,
         &Version::parse(VERSION).expect("Cargo package version"),
+        include_beta,
     )
 }
 
-fn fetch(client: &Client, api: &str, current: &Version) -> Outcome {
+fn fetch(client: &Client, api: &str, current: &Version, include_beta: bool) -> Outcome {
     let end = Instant::now() + Duration::from_secs(15);
     let mut best: Option<Update> = None;
     for page in 1..=3 {
@@ -186,11 +203,14 @@ fn fetch(client: &Client, api: &str, current: &Version) -> Outcome {
         }
         let releases: Vec<Release> =
             serde_json::from_slice(&bytes).map_err(|_| Failure::Invalid)?;
-        for update in releases.into_iter().filter_map(|r| candidate(r, current)) {
-            if best
-                .as_ref()
-                .is_none_or(|b| update.version.cmp_precedence(&b.version).is_gt())
-            {
+        for update in releases
+            .into_iter()
+            .filter_map(|r| candidate(r, current, include_beta))
+        {
+            if best.as_ref().is_none_or(|b| {
+                let precedence = update.version.cmp_precedence(&b.version);
+                precedence.is_gt() || (precedence.is_eq() && b.beta && !update.beta)
+            }) {
                 best = Some(update);
             }
         }
@@ -218,32 +238,72 @@ mod tests {
         })
     }
 
-    fn eligible(release: serde_json::Value, current: &str) -> bool {
+    fn eligible(release: serde_json::Value, current: &str, include_beta: bool) -> bool {
         candidate(
             serde_json::from_value(release).unwrap(),
             &Version::parse(current).unwrap(),
+            include_beta,
         )
         .is_some()
     }
 
     #[test]
     fn channel_and_semver_precedence() {
-        assert!(eligible(release("0.2.0-beta.10"), "0.2.0-beta.3"));
-        assert!(eligible(release("0.2.0"), "0.2.0-beta.10"));
-        assert!(!eligible(release("0.2.0-beta.3"), "0.2.0-beta.10"));
-        assert!(!eligible(release("0.3.0-beta.1"), "0.2.0"));
-        assert!(!eligible(release("0.2.0+rebuild"), "0.2.0"));
+        assert!(eligible(release("0.2.0-beta.10"), "0.2.0-beta.3", true));
+        assert!(eligible(release("0.2.0"), "0.2.0-beta.10", true));
+        assert!(!eligible(release("0.2.0-beta.3"), "0.2.0-beta.10", true));
+        assert!(!eligible(release("0.3.0-beta.1"), "0.2.0", false));
+        assert!(eligible(release("0.3.0-beta.1"), "0.2.0", true));
+        assert!(!eligible(release("0.3.0-beta.1"), "0.2.0-beta.3", false));
+        assert!(!eligible(release("0.2.0+rebuild"), "0.2.0", false));
         let mut beta = release("0.3.0");
         beta["prerelease"] = json!(true);
-        assert!(!eligible(beta, "0.2.0"));
+        assert!(!eligible(beta.clone(), "0.2.0", false));
+        assert!(eligible(beta, "0.2.0", true));
         let mut next = release("0.3.0");
         next["assets"][0]["name"] = json!(format!(
             "MeetingCopilot-Native-0.3.0-{}.zip",
             platform_suffix()
         ));
-        assert!(eligible(next.clone(), "0.2.0"));
+        assert!(eligible(next.clone(), "0.2.0", false));
         next["draft"] = json!(true);
-        assert!(!eligible(next, "0.2.0-beta.3"));
+        assert!(!eligible(next, "0.2.0-beta.3", true));
+    }
+
+    #[test]
+    fn prereleases_are_explicitly_labeled_and_stable_remains_eligible() {
+        let current = Version::parse("0.2.0").unwrap();
+        let mut numeric = release("0.3.1");
+        numeric["tag_name"] = json!("native-v0.3.1");
+        numeric["prerelease"] = json!(true);
+        let row = || serde_json::from_value(numeric.clone()).unwrap();
+        assert!(candidate(row(), &current, false).is_none());
+        let offer = candidate(row(), &current, true).unwrap();
+        assert!(offer.beta);
+        assert_eq!(offer.page, format!("{TAG_PAGE}native-v0.3.1"));
+        let stable = candidate(
+            serde_json::from_value(release("0.3.2")).unwrap(),
+            &current,
+            true,
+        )
+        .unwrap();
+        assert!(!stable.beta);
+        assert!(stable.version > offer.version);
+        assert!(candidate(
+            serde_json::from_value(release("0.3.2")).unwrap(),
+            &current,
+            false
+        )
+        .is_some());
+        #[cfg(target_os = "macos")]
+        {
+            let mut item = release("0.3.3");
+            item["assets"][0]["name"] = json!(format!(
+                "MeetingCopilot-Native-0.3.3-{}.dmg",
+                platform_suffix()
+            ));
+            assert!(eligible(item, "0.3.2", false));
+        }
     }
 
     #[test]
@@ -251,7 +311,7 @@ mod tests {
         for tag in ["../other", "v1.0.0?next=bad", "nightly", "v1.0.0/../../x"] {
             let mut item = release("1.0.0");
             item["tag_name"] = json!(tag);
-            assert!(!eligible(item, VERSION));
+            assert!(!eligible(item, VERSION, false));
         }
         for name in [
             "MeetingCopilot-1.0.0-win-x64.exe",
@@ -261,11 +321,11 @@ mod tests {
         ] {
             let mut item = release("1.0.0");
             item["assets"][0]["name"] = json!(name);
-            assert!(!eligible(item, "0.2.0-beta.3"));
+            assert!(!eligible(item, "0.2.0-beta.3", true));
         }
         let mut item = release("1.0.0");
         item["assets"][0]["state"] = json!("starter");
-        assert!(!eligible(item, "0.2.0-beta.3"));
+        assert!(!eligible(item, "0.2.0-beta.3", true));
     }
 
     fn fixture(replies: Vec<(u16, &str, String)>) -> Outcome {
@@ -288,7 +348,12 @@ mod tests {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap();
-            let result = fetch(&client, &url, &Version::parse("0.2.0-beta.3").unwrap());
+            let result = fetch(
+                &client,
+                &url,
+                &Version::parse("0.2.0-beta.3").unwrap(),
+                true,
+            );
             server.join().unwrap();
             result
         })
@@ -335,18 +400,24 @@ mod tests {
     fn checks_are_opt_in_and_do_not_overlap() {
         let old: crate::Config = serde_json::from_str("{}").unwrap();
         assert!(!old.check_updates);
+        assert!(!old.check_beta_updates);
         let (tx, rx) = mpsc::channel();
-        let mut state = Check::Checking(rx);
-        state.start();
+        let mut state = Check::Checking(rx, true);
+        state.start(false);
         state.poll();
-        assert!(!state.available());
+        assert!(!state.available(true));
         tx.send(Ok(Some(Update {
             version: Version::new(1, 0, 0),
             page: format!("{TAG_PAGE}v1.0.0"),
+            beta: true,
         })))
         .unwrap();
         state.poll();
-        assert!(state.available());
+        assert!(state.available(true));
+        assert!(!state.available(false));
+        assert!(state.beta_available(true));
+        assert!(!state.beta_available(false));
+        assert_eq!(state.channel(), Some(true));
     }
 
     #[test]
@@ -354,7 +425,7 @@ mod tests {
     fn public_release_feed() {
         println!(
             "Available update: {:?}",
-            check().expect("public GitHub releases")
+            check(false).expect("public GitHub releases")
         );
     }
 }

@@ -402,7 +402,7 @@ impl Desk {
             ) {
                 self.page(*pg)
             }
-            if *pg == Page::Other && !on && self.updates.available() {
+            if *pg == Page::Other && !on && self.updates.available(self.draft.check_beta_updates) {
                 ui.painter()
                     .circle_filled(rect.center() + vec2(21., -7.), 3., p.accent);
             }
@@ -600,10 +600,11 @@ impl Desk {
         use crate::updates::{Check, Failure, VERSION};
         let t = |zh, eng| label(en, zh, eng);
         title(ui, p, t("软件更新", "Software updates"));
-        let checking = matches!(self.updates, Check::Checking(_));
+        let checking = matches!(self.updates, Check::Checking(..));
         let caption = if checking {
             t("检查中…", "Checking…")
-        } else if matches!(self.updates, Check::Finished(Err(_))) {
+        } else if matches!(self.updates, Check::Finished(Err(_), beta) if beta == self.draft.check_beta_updates)
+        {
             t("重试", "Retry")
         } else {
             t("检查更新", "Check for updates")
@@ -614,16 +615,20 @@ impl Desk {
                 .corner_radius(6.)
                 .min_size(vec2(90., 28.));
             if ui.add_enabled(!checking && !self.demo, btn).clicked() {
-                self.updates.start();
+                self.updates.start(self.draft.check_beta_updates);
             }
         });
         match &self.updates {
-            Check::Finished(Ok(Some(update))) => {
+            Check::Finished(Ok(Some(update)), beta) if *beta == self.draft.check_beta_updates => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
                             "{} v{}",
-                            t("发现新版", "Update available"),
+                            if update.beta {
+                                t("发现 Beta 预发布版", "Beta update available")
+                            } else {
+                                t("发现新版", "Update available")
+                            },
                             update.version
                         ))
                         .color(p.accent)
@@ -632,12 +637,12 @@ impl Desk {
                     ui.hyperlink_to(t("查看发布页", "View release"), &update.page);
                 });
             }
-            Check::Finished(Ok(None)) => subtle(
+            Check::Finished(Ok(None), beta) if *beta == self.draft.check_beta_updates => subtle(
                 ui,
                 p,
                 t("暂无可用的原生版更新", "No newer native release available"),
             ),
-            Check::Finished(Err(error)) => subtle(
+            Check::Finished(Err(error), beta) if *beta == self.draft.check_beta_updates => subtle(
                 ui,
                 p,
                 match error {
@@ -657,13 +662,29 @@ impl Desk {
             ),
             _ => {}
         }
-        if !self.demo {
+        if !self.demo || self.draft.check_beta_updates {
+            ui.add_enabled_ui(!self.demo, |ui| {
             toggle(
                 ui,
                 p,
                 t("启动时检查更新", "Check on startup"),
                 &mut self.draft.check_updates,
             );
+            toggle(
+                ui,
+                p,
+                t("同时提醒 Beta 版本", "Include Beta releases"),
+                &mut self.draft.check_beta_updates,
+            );
+            subtle(
+                ui,
+                p,
+                t(
+                    "Beta 为测试版，可能不稳定；仅提示，由你决定是否下载。",
+                    "Beta versions may be unstable. Notifications only; downloading is your choice.",
+                ),
+            );
+            });
         }
     }
 

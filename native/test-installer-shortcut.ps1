@@ -80,6 +80,23 @@ Assert-Shortcut $startLink
 if ((Get-Content -LiteralPath $sentinel) -ne 'kept') { throw 'Reinstall lost an unrelated file.' }
 Write-Output 'Reinstall: missing desktop link and logo restored, Start menu icon repaired, unrelated file retained.'
 
+# Exercise the installed native binary itself with only a fictional meeting.
+$frames = Join-Path $env:RUNNER_TEMP 'mc-feature-frames'
+$null = New-Item -ItemType Directory -Path $frames
+$demo = Start-Process -FilePath $bin -ArgumentList ('--demo --record "' + $frames + '"') -PassThru
+if (-not $demo.WaitForExit(120000)) { $demo.Kill(); throw 'Installed demo timed out.' }
+if ($demo.ExitCode -ne 0) { throw "Installed demo failed: $($demo.ExitCode)" }
+foreach ($index in 0..51) {
+    $frame = Join-Path $frames ('{0:00}.png' -f $index)
+    $bytes = [IO.File]::ReadAllBytes($frame)
+    if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes[0..7]) -ne '89504E470D0A1A0A') {
+        throw "Invalid installed demo frame $index"
+    }
+}
+if ((Get-FileHash (Join-Path $frames '49.png')).Hash -eq (Get-FileHash (Join-Path $frames '50.png')).Hash) {
+    throw 'Support dialog transition not rendered.'
+}
+Write-Output 'Installed executable rendered 52 fictional demo frames.'
 Invoke-Setup $uninstaller 'Uninstall'
 for ($i = 0; $i -lt 80 -and (Test-Path -LiteralPath $uninstaller); $i++) {
     Start-Sleep -Milliseconds 150

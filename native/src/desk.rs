@@ -85,6 +85,7 @@ pub struct Desk {
     pub demo: bool,
     pub record: Option<showcase::Recording>,
     pub menu: Option<Menu>,
+    pub support_open: bool,
     pub recorder: shortcut_ui::Recorder,
     pub page: Option<Page>,
     pub guiding: bool,
@@ -213,6 +214,7 @@ impl Desk {
             demo,
             record,
             menu: None,
+            support_open: false,
             page,
             guiding: first,
             inputs: Default::default(),
@@ -274,7 +276,7 @@ impl Desk {
             desk.chosen = Some(5)
         }
         if !demo && desk.cfg.check_updates {
-            desk.updates.start();
+            desk.updates.start(desk.cfg.check_beta_updates);
         }
         if !demo && desk.cfg.library_active() {
             desk.scan(false)
@@ -351,6 +353,7 @@ impl Desk {
             || self.protection_warning()
             || self.page.is_some()
             || self.menu.is_some()
+            || self.support_open
             || self.rename.is_some()
             || self.confirming.is_some()
         {
@@ -421,6 +424,7 @@ impl Desk {
         true
     }
     pub fn page(&mut self, p: Page) {
+        self.support_open = false;
         self.recorder = Default::default();
         if p == Page::Plan {
             if self.hint == Some(Hint::Upgrade) {
@@ -1193,7 +1197,27 @@ impl Desk {
         });
     }
     pub fn poll(&mut self) {
+        let beta_before = self.updates.beta_available(self.cfg.check_beta_updates);
         self.updates.poll();
+        if !self.demo
+            && self.page.is_none()
+            && !beta_before
+            && self.updates.beta_available(self.cfg.check_beta_updates)
+        {
+            self.note(self.t(
+                "发现 Beta 预发布版，可在设置中查看。",
+                "Beta update available. See Settings.",
+            ));
+        }
+        // Recheck once after a saved channel change; never overlap requests,
+        // leak a stale Beta offer into the stable UI, or make demo requests.
+        if !self.demo
+            && self.page.is_none()
+            && self.cfg.check_updates
+            && self.updates.channel() != Some(self.cfg.check_beta_updates)
+        {
+            self.updates.start(self.cfg.check_beta_updates);
+        }
         let t = now();
         if self.page == Some(Page::Audio) && self.draft.output != self.preview_output {
             self.preview_output = self.draft.output.clone();
@@ -1614,15 +1638,30 @@ mod tests {
         use crate::updates::{Check, Update};
         let ctx = egui::Context::default();
         crate::fonts(&ctx);
-        let url = "https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.3.0";
-        for (en, link) in [(true, "View release"), (false, "查看发布页")] {
+        for (en, link, beta) in [
+            (true, "View release", false),
+            (false, "查看发布页", false),
+            (true, "View release", true),
+            (false, "查看发布页", true),
+        ] {
+            let url = if beta {
+                "https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.2-beta.1"
+            } else {
+                "https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.2"
+            };
             let mut desk = fixture();
             desk.page(Page::Other);
             desk.draft.ui_en = en;
-            desk.updates = Check::Finished(Ok(Some(Update {
-                version: semver::Version::new(0, 3, 0),
-                page: url.to_owned(),
-            })));
+            desk.draft.check_beta_updates = beta;
+            desk.updates = Check::Finished(
+                Ok(Some(Update {
+                    version: semver::Version::parse(if beta { "0.3.2-beta.1" } else { "0.3.2" })
+                        .unwrap(),
+                    page: url.to_owned(),
+                    beta,
+                })),
+                beta,
+            );
             let mut frame = |events| {
                 ctx.run(
                     egui::RawInput {

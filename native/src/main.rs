@@ -21,6 +21,7 @@ mod settings;
 mod setup;
 mod shortcut_ui;
 mod showcase;
+mod support;
 mod updates;
 use desk::{Desk, Menu, Page};
 use paint::*;

@@ -21,13 +21,22 @@ fn main() {
     let tap = dir.join("TapDescription.o");
     let tap_built = Command::new("xcrun")
         .args([
-            "clang", "-fobjc-arc", "-arch", arch,
-            "-mmacosx-version-min=14.2", "-c", "macos/TapDescription.m", "-o",
+            "clang",
+            "-fobjc-arc",
+            "-arch",
+            arch,
+            "-mmacosx-version-min=14.2",
+            "-c",
+            "macos/TapDescription.m",
+            "-o",
         ])
         .arg(&tap)
         .status()
         .expect("Install Apple Command Line Tools");
-    assert!(tap_built.success(), "macOS tap description compilation failed");
+    assert!(
+        tap_built.success(),
+        "macOS tap description compilation failed"
+    );
     let built = Command::new("xcrun")
         .args([
             "swiftc",

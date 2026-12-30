@@ -27,3 +27,4 @@ workflows:
       - sonoma-package-results/*.zip
       - sonoma-package-results/*.txt
       - sonoma-package-results/*.log
+      - sonoma-package-results/*.png

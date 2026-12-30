@@ -296,6 +296,32 @@ impl Recording {
                     app.ask("segment", LINES[5].0.into());
                     app.scroll_end = true;
                 }
+                48 => {
+                    app.support_open = true;
+                }
+                49 => {
+                    app.cfg.ui_en = false;
+                    app.cfg.light = true;
+                    ctx.send_viewport_cmd(Cmd::InnerSize(vec2(640., 380.)));
+                    self.wait = 5;
+                }
+                50 => {
+                    app.support_open = false;
+                    ctx.send_viewport_cmd(Cmd::InnerSize(vec2(940., 560.)));
+                    self.wait = 5;
+                }
+                51 => {
+                    app.page(Page::Other);
+                    app.draft.check_beta_updates = true;
+                    app.updates = crate::updates::Check::Finished(
+                        Ok(Some(crate::updates::Update {
+                            version: semver::Version::parse("0.3.2-beta.1").unwrap(),
+                            page: "https://github.com/JWM0203/MeetingCopilot/releases".into(),
+                            beta: true,
+                        })),
+                        true,
+                    );
+                }
                 _ => ctx.send_viewport_cmd(Cmd::Close),
             }
         }

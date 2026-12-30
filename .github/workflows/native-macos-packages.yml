@@ -91,6 +91,8 @@ jobs:
             "$image" "$RUNNER_TEMP/Applications/MeetingCopilot.app" "$ARCH"
       - name: Launch the installed app without permissions or network
         shell: bash
+        env:
+          EXISTING_RELEASE: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/frames"
@@ -99,13 +101,17 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, struct
           frames = pathlib.Path(os.environ['RUNNER_TEMP']) / 'frames'
-          for n in range(48):
+          count = 48 if os.environ.get("EXISTING_RELEASE") else 52
+          for n in range(count):
               frame = (frames / f'{n:02}.png').read_bytes()
               assert frame[:8] == b'\x89PNG\r\n\x1a\n'
               width, height = struct.unpack('>II', frame[16:24])
               assert width >= 600 and height >= 360
           assert (frames / '43.png').read_bytes() != (frames / '45.png').read_bytes()
-          print("Verified 48 frames from the packaged app.")
+          if count == 52:
+              assert (frames / "48.png").read_bytes() != (frames / "49.png").read_bytes()
+              assert (frames / "49.png").read_bytes() != (frames / "50.png").read_bytes()
+          print(f"Verified {count} frames from the packaged app.")
           PY
           (cd dist && shasum -a 256 *.zip *.dmg)
       - uses: actions/upload-artifact@v4
@@ -114,5 +120,9 @@ jobs:
           path: |
             dist/*.zip
             dist/*.dmg
+            ${{ runner.temp }}/frames/48.png
+            ${{ runner.temp }}/frames/49.png
+            ${{ runner.temp }}/frames/50.png
+            ${{ runner.temp }}/frames/51.png
           if-no-files-found: error
           retention-days: 7

@@ -109,6 +109,7 @@ pub struct Config {
     pub shot: String,
     pub launch: bool,
     pub check_updates: bool,
+    pub check_beta_updates: bool,
     pub hud: bool,
     // Never resume automatic paid requests after a fresh launch.
     #[serde(skip)]
@@ -166,6 +167,7 @@ impl Default for Config {
             .into(),
             launch: false,
             check_updates: false,
+            check_beta_updates: false,
             hud: true,
             continuous: false,
             setup: false,
