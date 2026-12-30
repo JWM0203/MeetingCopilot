@@ -11,10 +11,28 @@ mkdir -p "$out"
   uname -m
   sw_vers
   xcodebuild -version
-  rustup --version
 } | tee "$out/environment.txt"
 [[ "$(uname -m)" == arm64 && "$(sw_vers -productVersion)" == 14.* ]]
+# Older Codemagic images do not preinstall Rust. Install the official native
+# rustup binary after checking its published checksum, without root or shell
+# profile changes. Keep the project toolchain pinned to the existing version.
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustup >/dev/null 2>&1; then
+  setup="$(mktemp -d)"
+  rustup_url=https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin/rustup-init
+  curl -fsSL --retry 2 "$rustup_url" -o "$setup/rustup-init"
+  curl -fsSL --retry 2 "$rustup_url.sha256" -o "$setup/rustup-init.sha256"
+  expected="$(awk 'NR==1 {print $1}' "$setup/rustup-init.sha256")"
+  [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+  printf '%s  %s\n' "$expected" "$setup/rustup-init" | shasum -a 256 -c -
+  chmod 700 "$setup/rustup-init"
+  "$setup/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+  rm -rf "$setup"
+fi
+rustup --version
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+rustc --version
+cargo --version
 cargo test --release --locked --manifest-path native/Cargo.toml 2>&1 | tee "$out/rust-tests.log"
 MC_OUTPUT="$out/packages" bash native/build-macos.sh
 archive=("$out"/packages/*/*-macos-arm64.zip)
