@@ -246,6 +246,8 @@ mod tests {
         }
         for en in [false, true] {
             let ctx = egui::Context::default();
+            // Match the production startup, which registers the custom bold family.
+            crate::fonts(&ctx);
             let mut rendered = false;
             let output = ctx.run(
                 egui::RawInput {

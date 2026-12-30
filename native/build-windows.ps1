@@ -9,9 +9,9 @@ $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $manifest = Join-Path $PSScriptRoot 'Cargo.toml'
 $flags = @('--locked', '--manifest-path', $manifest)
 if ($Offline) { $flags += '--offline' }
-& cargo test @flags
+& cargo test @flags | Out-Host
 if ($LASTEXITCODE) { throw 'Native tests failed' }
-& cargo build --release @flags
+& cargo build --release @flags | Out-Host
 if ($LASTEXITCODE) { throw 'Native build failed' }
 $metadata = & cargo metadata --format-version 1 --no-deps @flags | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Unable to locate the build directory' }
