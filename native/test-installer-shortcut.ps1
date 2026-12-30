@@ -101,20 +101,70 @@ function Invoke-Demo([string]$exe, [string]$dir, [string]$label) {
     }
     return $demo.ExitCode
 }
-$demoError = $null
-try {
-    $exit = Invoke-Demo $bin $frames 'candidate'
-    if ($exit -ne 0) { throw "Installed demo failed: $exit" }
+function Assert-DemoFrames([string]$dir) {
     foreach ($index in 0..51) {
-        $frame = Join-Path $frames ('{0:00}.png' -f $index)
+        $frame = Join-Path $dir ('{0:00}.png' -f $index)
         $bytes = [IO.File]::ReadAllBytes($frame)
         if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes[0..7]) -ne '89504E470D0A1A0A') {
             throw "Invalid installed demo frame $index"
         }
     }
-    if ((Get-FileHash (Join-Path $frames '49.png')).Hash -eq (Get-FileHash (Join-Path $frames '50.png')).Hash) {
+    if ((Get-FileHash (Join-Path $dir '49.png')).Hash -eq (Get-FileHash (Join-Path $dir '50.png')).Hash) {
         throw 'Support dialog transition not rendered.'
     }
+}
+function Invoke-SoftwareDemo {
+    # The VM has only obsolete OpenGL. Mesa's documented per-application
+    # DLL deployment enables real rendering by the unchanged installed EXE
+    # in a disposable copy. Never place these DLLs in a distributed package,
+    # the actual installation, or system directories.
+    # https://docs.mesa3d.org/drivers/llvmpipe.html
+    $asset = Join-Path $env:RUNNER_TEMP 'mc-mesa.7z'
+    Invoke-WebRequest -Uri 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' -OutFile $asset
+    if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant() -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') {
+        throw 'Software OpenGL archive checksum mismatch.'
+    }
+    $driver = Join-Path $env:RUNNER_TEMP 'mc-mesa'
+    $sevenZip = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+    if (-not $sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
+    & $sevenZip x -y $asset "-o$driver" | Out-Host
+    if ($LASTEXITCODE) { throw 'Failed to extract software OpenGL archive.' }
+    $gl = @(Get-ChildItem -LiteralPath $driver -Recurse -File -Filter opengl32.dll | Where-Object { $_.Directory.Name -eq 'x64' })
+    if ($gl.Count -ne 1) { throw 'Expected a single x64 software OpenGL loader.' }
+    $driverDir = $gl[0].Directory.FullName
+    $copy = Join-Path $env:RUNNER_TEMP 'mc-software-demo'
+    Copy-Item -LiteralPath $installed -Destination $copy -Recurse
+    $exe = Join-Path $copy 'MeetingCopilot.exe'
+    if ((Get-FileHash -LiteralPath $bin).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) {
+        throw 'The disposable executable differs from the installed executable.'
+    }
+    foreach ($dll in @('opengl32.dll', 'libgallium_wgl.dll')) {
+        Copy-Item -LiteralPath (Join-Path $driverDir $dll) -Destination $copy
+    }
+    foreach ($dll in @('opengl32sw.dll', 'libglapi.dll', 'dxil.dll')) {
+        $source = Join-Path $driverDir $dll
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $copy }
+    }
+    Set-Content -LiteralPath (Join-Path $copy 'MeetingCopilot.exe.local') -Value 'test-only'
+    $priorDriver = $env:GALLIUM_DRIVER
+    $priorSoftware = $env:LIBGL_ALWAYS_SOFTWARE
+    try {
+        $env:GALLIUM_DRIVER = 'llvmpipe'
+        $env:LIBGL_ALWAYS_SOFTWARE = '1'
+        $exit = Invoke-Demo $exe $frames 'software'
+        if ($exit -ne 0) { throw "Software-rendered demo failed: $exit" }
+        Assert-DemoFrames $frames
+        Write-Output 'PASS: identical installed executable rendered 52 frames with test-only Mesa LLVMpipe. Hardware OpenGL launch still BLOCKED on this VM.'
+    } finally {
+        $env:GALLIUM_DRIVER = $priorDriver
+        $env:LIBGL_ALWAYS_SOFTWARE = $priorSoftware
+    }
+}
+$demoError = $null
+try {
+    $exit = Invoke-Demo $bin $frames 'candidate'
+    if ($exit -ne 0) { throw "Installed demo failed: $exit" }
+    Assert-DemoFrames $frames
     Write-Output 'Installed executable rendered 52 fictional demo frames.'
 } catch {
     $demoError = $_.Exception.Message
@@ -132,8 +182,17 @@ try {
         $baselineExit = Invoke-Demo (Join-Path $baselineDir 'MeetingCopilot.exe') $baselineFrames 'baseline'
         $baselineCount = @(Get-ChildItem -LiteralPath $baselineFrames -Filter '*.png').Count
         Write-Output "Public stable baseline: exit=$baselineExit; frames=$baselineCount"
+        $glError = 'egui_glow requires opengl 2.0+'
+        $candidateLog = Get-Content -LiteralPath (Join-Path $frames 'candidate-stderr.log') -Raw
+        $baselineLog = Get-Content -LiteralPath (Join-Path $frames 'baseline-stderr.log') -Raw
+        if ($exit -eq 1 -and $baselineExit -eq 1 -and $baselineCount -eq 0 -and
+            $candidateLog.Contains($glError) -and $baselineLog.Contains($glError)) {
+            Write-Warning 'Both builds failed with the same VM OpenGL limitation. Attempting a real software-rendered demo in a disposable copy.'
+            Invoke-SoftwareDemo
+            $demoError = $null
+        }
     } catch {
-        Write-Warning "Baseline unavailable: $($_.Exception.Message)"
+        Write-Warning "Baseline or software-rendered diagnostic failed: $($_.Exception.Message)"
     }
 }
 
