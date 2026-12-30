@@ -1,0 +1,119 @@
+name: Native Windows default Fun-ASR-Nano bounded verification
+on:
+  push:
+    branches: ['codex/verify-native-nano-modelscope-default']
+    paths: ['.github/workflows/native-nano-modelscope-windows.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nano-default:
+    runs-on: windows-2022
+    timeout-minutes: 125
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact source and Windows package identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '6ef55464409a86b6eb00afac9b74b5c27c1af784'
+          git fetch --no-tags --depth=1 origin $base
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to fetch verified source' }
+          git diff --exit-code $base HEAD -- native resources tools requirements-funasr.txt requirements-moss.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Native source differs from tested artifact' }
+          $meta = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/18229504954" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $meta.id -ne 18229504954 -or $meta.name -ne 'MeetingCopilot-Native-Windows-preview' -or $meta.workflow_run.id -ne 52726101704 -or $meta.workflow_run.head_sha -ne $base -or $meta.digest -ne 'sha256:be2c8263e39753f807c5a4375476565316a6a676d2d44c6ebd421207d5520546' -or $meta.expired) { throw 'Artifact provenance mismatch' }
+      - uses: actions/download-artifact@v4
+        with:
+          name: MeetingCopilot-Native-Windows-preview
+          path: reused
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52726101704
+      - name: Reuse verified portable Windows package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Get-ChildItem reused -Recurse -File -Filter '*.zip'
+          if (@($archive).Count -ne 1) { throw 'Expected one verified Windows ZIP' }
+          $sums = Get-ChildItem reused -Recurse -File -Filter 'SHA256SUMS.txt'
+          if (@($sums).Count -ne 1) { throw 'Missing unique package checksum file' }
+          $entry = Get-Content -LiteralPath $sums.FullName | Where-Object { $_ -match ('^[0-9a-f]{64}\s+' + [regex]::Escape($archive.Name) + '$') }
+          if (@($entry).Count -ne 1) { throw 'Missing ZIP checksum' }
+          $expected = ($entry -split '\s+')[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive.FullName).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'ZIP SHA mismatch' }
+          Write-Output "Verified original Windows ZIP SHA256 $actual"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$env:RUNNER_TEMP/mc-nano-default-app"
+      - name: Real default ModelScope Nano cold install and second offline decode
+        timeout-minutes: 112
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP/mc-nano-default-app/MeetingCopilot.exe"
+          $env:MC_NATIVE_HOME = "$env:RUNNER_TEMP/mc-nano-default-clean"
+          $env:HF_HOME = "$env:MC_NATIVE_HOME/hf-cache"
+          $env:MODELSCOPE_CACHE = "$env:MC_NATIVE_HOME/ms-cache"
+          New-Item -ItemType Directory -Force -Path $env:MC_NATIVE_HOME | Out-Null
+          $log = "$env:MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log"
+          function Wait-NativeProcess($process, [int]$minutes, [string[]]$logs) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $last = @{}
+            while (-not $process.HasExited) {
+              foreach ($file in $logs) {
+                if (Test-Path -LiteralPath $file) {
+                  $info = Get-Item -LiteralPath $file -ErrorAction SilentlyContinue
+                  $tail = (Get-Content -LiteralPath $file -Tail 5 -ErrorAction SilentlyContinue) -join "`n"
+                  Write-Output ("[{0:N0}s] {1}: {2} bytes, mtime={3:o}" -f $watch.Elapsed.TotalSeconds,$info.Name,$info.Length,$info.LastWriteTimeUtc)
+                  if ($last[$file] -ne $tail) { Write-Output $tail; $last[$file] = $tail }
+                } else { Write-Output ("[{0:N0}s] Waiting for {1}" -f $watch.Elapsed.TotalSeconds,(Split-Path $file -Leaf)) }
+              }
+              if ($watch.Elapsed.TotalMinutes -ge $minutes) {
+                Write-Output "Bounded $minutes-minute diagnostic deadline exceeded; no model success asserted."
+                & taskkill.exe /PID $process.Id /T /F
+                throw "Native process exceeded diagnostic deadline"
+              }
+              Start-Sleep -Seconds 30
+              $process.Refresh()
+            }
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) { throw "Native process exit code $($process.ExitCode)" }
+          }
+          try {
+            $out = "$env:MC_NATIVE_HOME/nano-install.stdout.txt"
+            $err = "$env:MC_NATIVE_HOME/nano-install.stderr.txt"
+            # Deliberately omit --prefer-hf-mirror: verify the shipping default
+            # ModelScope route, with a genuinely empty per-test cache.
+            $install = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $out -RedirectStandardError $err -ArgumentList @('--install-local-asr-test','fun-asr-nano','--allow-downloads','--cpu-only')
+            Wait-NativeProcess $install 100 @($log,$out,$err)
+            if (-not (Select-String -LiteralPath $log -Pattern 'Downloading default ModelScope checkpoint FunAudioLLM/Fun-ASR-Nano-2512' -Quiet)) { throw 'ModelScope cold source not proven' }
+            if (Test-Path "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/fun-asr-nano/.mc-verified-revision") { throw 'Unexpected mirror path' }
+            $receipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/fun-asr-nano/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+            $py = Join-Path $env:MC_NATIVE_HOME "asr-runtime-v1/funasr/$($receipt.generation)/python/python.exe"
+            if (-not (Test-Path -LiteralPath $py)) { throw 'Missing verified runtime' }
+            $env:MC_ASR_OFFLINE = '1'
+            $env:HF_HUB_OFFLINE = '1'
+            $env:TRANSFORMERS_OFFLINE = '1'
+            $verifyOut = "$env:MC_NATIVE_HOME/nano-verify.stdout.txt"
+            $verifyErr = "$env:MC_NATIVE_HOME/nano-verify.stderr.txt"
+            $verify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $verifyOut -RedirectStandardError $verifyErr -ArgumentList @('--verify-local-asr','fun-asr-nano',('"' + $py + '"'))
+            Wait-NativeProcess $verify 8 @($verifyOut,$verifyErr)
+            if (-not (Select-String -LiteralPath $verifyOut -Pattern 'Local ASR offline transcript:' -Quiet)) { throw 'Second offline transcript marker missing' }
+            Write-Output "Default ModelScope Nano cold install and second offline CPU decode passed."
+          } finally {
+            Get-Content -LiteralPath $log -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content "$env:MC_NATIVE_HOME/*.txt" -Tail 40 -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-nano-modelscope-default-diagnostics
+          path: |
+            ${{ runner.temp }}/mc-nano-default-clean/asr-runtime-v1/logs/*.log
+            ${{ runner.temp }}/mc-nano-default-clean/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
