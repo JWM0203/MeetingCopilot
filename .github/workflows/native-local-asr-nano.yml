@@ -1,0 +1,147 @@
+name: Native Apple Silicon Fun-ASR-Nano verification
+on:
+  push:
+    branches: ['codex/release-native-local-asr']
+    paths: ['.github/workflows/native-local-asr-nano.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nano:
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      MC_NATIVE_HOME: ${{ runner.temp }}/mc-nano-cold
+      HF_HOME: ${{ runner.temp }}/mc-nano-cold/hf-cache
+      MODELSCOPE_CACHE: ${{ runner.temp }}/mc-nano-cold/ms-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove identical native source and identify the verified package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          base=db8d61446ff258ddbe168c7c48c7df1e7d406edc
+          git fetch --no-tags --depth=1 origin "$base"
+          git diff --exit-code "$base" HEAD -- native resources tools requirements-funasr.txt requirements-moss.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18226340865" > "$RUNNER_TEMP/nano-package-metadata.json"
+          python3 - "$RUNNER_TEMP/nano-package-metadata.json" <<'PY'
+          import json,sys
+          a=json.load(open(sys.argv[1]))
+          assert a["id"] == 18226340865
+          assert a["name"] == "native-macos-arm64"
+          assert a["workflow_run"]["id"] == 52708853020
+          assert a["workflow_run"]["head_sha"] == "db8d61446ff258ddbe168c7c48c7df1e7d406edc"
+          assert a["digest"] == "sha256:bf81b3d2f7bede637fcdc74cb211f451e758aaee8bdea874077687b4c130d3a4"
+          assert not a["expired"]
+          print("Reusing the verified native ARM artifact, source checked identical.")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos-arm64
+          path: reused
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52708853020
+      - name: Verify exact ZIP hash, architecture and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=(reused/**/MeetingCopilot-Native-0.3.0-macos-arm64.zip)
+          if [[ ! -f "${zip[0]}" ]]; then zip=(reused/MeetingCopilot-Native-0.3.0-macos-arm64.zip); fi
+          [[ "${#zip[@]}" == 1 ]]
+          printf '%s  %s\n' cf18b35b69204393f0151387e5d155b175bbe307699fef0f50fed6ebf402ff3b "${zip[0]}" | shasum -a 256 -c -
+          ditto -x -k "${zip[0]}" "$RUNNER_TEMP/nano-app"
+          app="$RUNNER_TEMP/nano-app/MeetingCopilot.app"
+          [[ "$(lipo -archs "$app/Contents/MacOS/MeetingCopilot")" == arm64 ]]
+          codesign --verify --strict --deep "$app"
+          mkdir "$MC_NATIVE_HOME"
+          cat > "$RUNNER_TEMP/nano-gate.py" <<'PY'
+          import os, pathlib, signal, subprocess, sys, time
+          exe, seconds, *args = sys.argv[1:]
+          log = pathlib.Path(os.environ["MC_NATIVE_HOME"]) / "asr-runtime-v1/logs/last-install.log"
+          p = subprocess.Popen([exe, *args], start_new_session=True)
+          start = time.monotonic()
+          last = b""
+          while p.poll() is None:
+              if log.is_file():
+                  with log.open("rb") as f:
+                      f.seek(max(0, log.stat().st_size - 4096))
+                      tail = f.read()
+                  print(f"Install log: {log.stat().st_size} bytes; elapsed {int(time.monotonic()-start)}s", flush=True)
+                  if tail != last:
+                      print(tail.decode("utf-8", "replace").split("\n", 1)[-1], flush=True)
+                      last = tail
+              else:
+                  print(f"Waiting for install log; elapsed {int(time.monotonic()-start)}s", flush=True)
+              if time.monotonic() - start >= int(seconds):
+                  # Kill only the process tree started by this disposable QA runner.
+                  pairs = [(int(a), int(b)) for a,b in (x.split() for x in subprocess.check_output(["/bin/ps", "-axo", "pid=,ppid="], text=True).splitlines())]
+                  owned = {p.pid}
+                  while True:
+                      more = {pid for pid,parent in pairs if parent in owned} - owned
+                      if not more:
+                          break
+                      owned.update(more)
+                  for pid in sorted(owned - {p.pid}, reverse=True):
+                      try: os.kill(pid, signal.SIGKILL)
+                      except ProcessLookupError: pass
+                  p.kill()
+                  p.wait()
+                  raise SystemExit("Native test exceeded bounded diagnostic deadline")
+              time.sleep(10)
+          raise SystemExit(p.returncode)
+          PY
+      - name: Real Nano cold install, second offline decode and same-runtime reuse
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/nano-app/MeetingCopilot.app/Contents/MacOS/MeetingCopilot"
+          gate="$RUNNER_TEMP/nano-gate.py"
+          model=fun-asr-nano
+          python3 -u "$gate" "$exe" 2160 --install-local-asr-test "$model" --allow-downloads
+          receipt=( "$MC_NATIVE_HOME/asr-runtime-v1/ready/$model/"*.json )
+          [[ "${#receipt[@]}" == 1 ]]
+          generation=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "${receipt[0]}")
+          echo "$generation" > "$MC_NATIVE_HOME/nano-generation.txt"
+          py="$MC_NATIVE_HOME/asr-runtime-v1/funasr/$generation/python/bin/python3"
+          test -x "$py"
+          cp "$MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" "$MC_NATIVE_HOME/nano-cold.log"
+          MC_ASR_OFFLINE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 -u "$gate" "$exe" 240 --verify-local-asr "$model" "$py"
+          MC_ASR_OFFLINE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python3 -u "$gate" "$exe" 240 --install-local-asr-test "$model" --allow-downloads
+          generations=("$MC_NATIVE_HOME/asr-runtime-v1/funasr/"*)
+          [[ "${#generations[@]}" == 1 && "${generations[0]}" == "$MC_NATIVE_HOME/asr-runtime-v1/funasr/$generation" ]]
+          cp "$MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" "$MC_NATIVE_HOME/nano-reuse.log"
+          echo "Nano cold install, second offline transcript, and verified existing runtime reuse succeeded."
+      - name: Verify Paraformer can reuse the same FunASR runtime
+        timeout-minutes: 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/nano-app/MeetingCopilot.app/Contents/MacOS/MeetingCopilot"
+          gate="$RUNNER_TEMP/nano-gate.py"
+          generation="$(cat "$MC_NATIVE_HOME/nano-generation.txt")"
+          # Only the second model weights are new; do not install another Python/torch runtime.
+          python3 -u "$gate" "$exe" 1200 --install-local-asr-test paraformer-zh-streaming --allow-downloads
+          receipt=( "$MC_NATIVE_HOME/asr-runtime-v1/ready/paraformer-zh-streaming/"*.json )
+          reused=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "${receipt[0]}")
+          [[ "$reused" == "$generation" ]]
+          generations=("$MC_NATIVE_HOME/asr-runtime-v1/funasr/"*)
+          [[ "${#generations[@]}" == 1 ]]
+          cp "$MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" "$MC_NATIVE_HOME/paraformer-reuse.log"
+          echo "Two distinct FunASR models have verified receipts referencing the same Python generation."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nano-local-asr-diagnostics
+          path: |
+            ${{ runner.temp }}/mc-nano-cold/*.log
+            ${{ runner.temp }}/mc-nano-cold/*.txt
+            ${{ runner.temp }}/mc-nano-cold/asr-runtime-v1/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
