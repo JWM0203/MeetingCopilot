@@ -72,6 +72,16 @@ impl Model {
             Self::Moss => "moss",
         }
     }
+    pub fn supports_mirror(self) -> bool {
+        matches!(self, Self::Nano | Self::Paraformer)
+    }
+    fn mirror_revision(self) -> Option<&'static str> {
+        match self {
+            Self::Nano => Some("20f42c348597488bb9f5a11f1bae073b6b14a440"),
+            Self::Paraformer => Some("609a2e83fe06c4db306c117e908b7bccbfade6f6"),
+            _ => None,
+        }
+    }
     pub fn automatic_supported(self) -> bool {
         match (std::env::consts::OS, std::env::consts::ARCH) {
             ("windows", "x86_64") | ("macos", "aarch64") => true,
@@ -124,6 +134,23 @@ impl Bootstrap {
 fn root() -> PathBuf {
     home().join(PREFIX)
 }
+fn mirror_dir(model: Model) -> PathBuf {
+    root().join("mirror-cache").join(model.id())
+}
+/// Only the fixed app-managed cache can be exposed to the normal sidecar.
+/// The installer publishes this marker after verifying every required
+/// file against the fixed upstream checkpoint content hashes.
+pub(crate) fn verified_mirror_dir(model: Model) -> Option<PathBuf> {
+    let revision = model.mirror_revision()?;
+    let dir = mirror_dir(model);
+    let path = dir.join(".mc-verified-revision");
+    if fs::read_to_string(path).ok()?.trim() == revision {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
 fn python_in(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         dir.join("python/python.exe")
@@ -228,6 +255,7 @@ pub enum Phase {
     Dependencies,
     Gpu,
     Weights,
+    WeightsMirror,
     Test,
 }
 #[derive(Debug)]
@@ -246,6 +274,7 @@ pub struct Install {
     pub state: State,
     pub model: Option<Model>,
     pub cpu_only: bool,
+    pub prefer_mirror: bool,
     task: Option<(Stop, Receiver<Event>, JoinHandle<()>)>,
 }
 impl Default for Install {
@@ -254,6 +283,7 @@ impl Default for Install {
             state: State::Idle,
             model: None,
             cpu_only: false,
+            prefer_mirror: false,
             task: None,
         }
     }
@@ -270,14 +300,16 @@ impl Install {
         let worker_stop = stop.clone();
         let (tx, rx) = mpsc::channel();
         let cpu = self.cpu_only;
+        let prefer_mirror = self.prefer_mirror && model.supports_mirror();
         self.model = Some(model);
         self.state = State::Busy(Phase::Existing, None);
         match thread::Builder::new()
             .name("local-asr-install".into())
             .spawn(move || {
-                let outcome =
-                    std::panic::catch_unwind(|| install(model, existing, cpu, &worker_stop, &tx))
-                        .unwrap_or(Err("INSTALL_ERROR"));
+                let outcome = std::panic::catch_unwind(|| {
+                    install(model, existing, cpu, prefer_mirror, &worker_stop, &tx)
+                })
+                .unwrap_or(Err("INSTALL_ERROR"));
                 let _ = tx.send(Event::End(outcome));
             }) {
             Ok(handle) => self.task = Some((stop, rx, handle)),
@@ -329,10 +361,17 @@ impl Drop for Install {
 }
 /// Explicit opt-in developer/CI entry point; uses precisely the same worker
 /// as Settings. No work is ever started by a normal application launch.
-pub fn install_for_test(model: Model, cpu_only: bool) -> Result<PathBuf> {
+pub fn install_for_test(model: Model, cpu_only: bool, prefer_mirror: bool) -> Result<PathBuf> {
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, _rx) = mpsc::channel();
-    install(model, String::new(), cpu_only, &stop, &tx)
+    install(
+        model,
+        String::new(),
+        cpu_only,
+        prefer_mirror && model.supports_mirror(),
+        &stop,
+        &tx,
+    )
 }
 
 fn cancelled(stop: &Stop) -> Result<()> {
@@ -549,17 +588,37 @@ fn verify(model: Model, py: &Path, stop: &Stop, log: &Path) -> Result<()> {
 fn fetch_weights(
     model: Model,
     py: &Path,
+    prefer_mirror: bool,
     stop: &Stop,
     log: &Path,
     tx: &Sender<Event>,
 ) -> Result<()> {
-    progress(tx, Phase::Weights);
+    progress(
+        tx,
+        if prefer_mirror {
+            Phase::WeightsMirror
+        } else {
+            Phase::Weights
+        },
+    );
     let mut c = command(py);
     child_env(&mut c);
     c.args(["-I", "-B", "-u", "-c", PREFETCH])
         .arg(model.id())
-        .arg(home().join("models/whisper"));
-    run(c, stop, log, 7200, "WEIGHTS")
+        .arg(home().join("models/whisper"))
+        .arg(mirror_dir(model))
+        .arg(if prefer_mirror { "mirror" } else { "default" });
+    run(
+        c,
+        stop,
+        log,
+        7200,
+        if prefer_mirror {
+            "MIRROR_WEIGHTS"
+        } else {
+            "WEIGHTS"
+        },
+    )
 }
 fn use_nvidia() -> bool {
     if !cfg!(windows) {
@@ -748,6 +807,7 @@ fn install(
     model: Model,
     existing: String,
     cpu: bool,
+    prefer_mirror: bool,
     stop: &Stop,
     tx: &Sender<Event>,
 ) -> Result<PathBuf> {
@@ -800,10 +860,11 @@ fn install(
                 .to_owned();
             if valid_generation(&generation) {
                 disk_space(&root(), 3_000_000_000)?;
-                let reuse = fetch_weights(model, &py, stop, &log, tx).and_then(|_| {
-                    progress(tx, Phase::Test);
-                    verify(model, &py, stop, &log)
-                });
+                let reuse =
+                    fetch_weights(model, &py, prefer_mirror, stop, &log, tx).and_then(|_| {
+                        progress(tx, Phase::Test);
+                        verify(model, &py, stop, &log)
+                    });
                 cancelled(stop)?;
                 if reuse.is_ok() {
                     publish(model, &generation)?;
@@ -845,7 +906,7 @@ fn install(
     c.args(["-I", "-m", "ensurepip", "--upgrade"]);
     run(c, stop, &log, 300, "DEPENDENCIES")?;
     install_packages(model, &py, cpu, stop, &log, tx)?;
-    fetch_weights(model, &py, stop, &log, tx)?;
+    fetch_weights(model, &py, prefer_mirror, stop, &log, tx)?;
     progress(tx, Phase::Test);
     verify(model, &py, stop, &log)?;
     cancelled(stop)?;

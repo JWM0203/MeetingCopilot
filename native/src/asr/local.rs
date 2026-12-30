@@ -45,6 +45,14 @@ impl Model {
             _ => Err("未知本地模型 · Unknown local model".into()),
         }
     }
+    fn installer_model(self) -> crate::asr_install::Model {
+        match self {
+            Self::Nano => crate::asr_install::Model::Nano,
+            Self::Paraformer => crate::asr_install::Model::Paraformer,
+            Self::Moss => crate::asr_install::Model::Moss,
+            Self::Whisper => crate::asr_install::Model::Whisper,
+        }
+    }
     pub(super) fn python(self, explicit: &str) -> Result<PathBuf, String> {
         let (variable, venv, conda) = match self {
             Self::Moss => ("MC_MOSS_PYTHON", ".venv-moss", "moss-asr"),
@@ -58,13 +66,7 @@ impl Model {
         if let Some(python) = env::var_os(variable).filter(|p| !p.is_empty()) {
             return Ok(python.into());
         }
-        let installed = match self {
-            Self::Nano => crate::asr_install::Model::Nano,
-            Self::Paraformer => crate::asr_install::Model::Paraformer,
-            Self::Moss => crate::asr_install::Model::Moss,
-            Self::Whisper => crate::asr_install::Model::Whisper,
-        };
-        if let Some(python) = crate::asr_install::python(installed) {
+        if let Some(python) = crate::asr_install::python(self.installer_model()) {
             return Ok(python);
         }
         #[cfg(target_os = "macos")]
@@ -369,6 +371,12 @@ impl Host {
         } else {
             let root = resources();
             let mut cmd = python_command(&interpreter?);
+            // The mirror cache is a native app-owned path, not an arbitrary
+            // environment override. It exists only after an explicit verified mirror download.
+            cmd.env_remove("MC_ASR_VERIFIED_MODEL_DIR");
+            if let Some(dir) = crate::asr_install::verified_mirror_dir(model.installer_model()) {
+                cmd.env("MC_ASR_VERIFIED_MODEL_DIR", dir);
+            }
             if verify_owned || managed {
                 cmd.env("MC_ASR_OFFLINE", "1")
                     .env("HF_HUB_OFFLINE", "1")

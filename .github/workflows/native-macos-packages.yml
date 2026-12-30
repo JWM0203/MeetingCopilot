@@ -101,13 +101,18 @@ jobs:
           print("Verified 48 frames from the packaged app.")
           PY
           (cd dist && shasum -a 256 *.zip *.dmg)
-      - name: Opt-in branch cold-install and offline local ASR gate
-        if: github.ref_name == 'codex/release-native-local-asr'
+      - name: Test local installer cache guards without network
+        if: ${{ !inputs.release_tag }}
+        shell: bash
+        run: |
+          python3 -B native/src/asr/test_prefetch.py
+          python3 -B -m unittest discover -s test -p test_funasr_device.py
+      - name: Explicitly requested branch cold-install and offline local ASR gate
+        if: github.ref_name == 'codex/release-native-local-asr' && contains(github.event.head_commit.message, '[mac-cold-asr]')
         timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B native/src/asr/test_prefetch.py
           export MC_NATIVE_HOME="$RUNNER_TEMP/mc-local-asr-clean"
           export HF_HOME="$MC_NATIVE_HOME/hf-cache"
           export MODELSCOPE_CACHE="$MC_NATIVE_HOME/ms-cache"

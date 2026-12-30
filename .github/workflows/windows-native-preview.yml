@@ -15,7 +15,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 145
     defaults:
       run:
         shell: pwsh
@@ -30,7 +30,9 @@ jobs:
       - name: Test Whisper language selection without weights
         run: python -B native/src/asr/test_whisper_language.py
       - name: Test local installer cache guards without network
-        run: python -B native/src/asr/test_prefetch.py
+        run: |
+          python -B native/src/asr/test_prefetch.py
+          python -B -m unittest discover -s test -p test_funasr_device.py
       - name: Test, build installer and check the portable file list
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
@@ -48,9 +50,9 @@ jobs:
         env:
           PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
         run: ./native/test-installer-shortcut.ps1 -PackageDirectory $env:PACKAGE_DIRECTORY
-      - name: Opt-in branch cold-install and offline local ASR gate
+      - name: Opt-in Windows Paraformer and Nano publisher-mirror cold and shared-runtime gate
         if: github.head_ref == 'codex/release-native-local-asr'
-        timeout-minutes: 40
+        timeout-minutes: 120
         env:
           PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
         run: |
@@ -103,11 +105,14 @@ jobs:
           try {
             $stdout = "$env:MC_NATIVE_HOME/install.stdout.txt"
             $stderr = "$env:MC_NATIVE_HOME/install.stderr.txt"
-            $install = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ArgumentList @('--install-local-asr-test','paraformer-zh-streaming','--allow-downloads','--cpu-only')
-            Wait-NativeProcess $install 30 @($log,$stdout,$stderr)
+            $install = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ArgumentList @('--install-local-asr-test','paraformer-zh-streaming','--allow-downloads','--cpu-only','--prefer-hf-mirror')
+            Wait-NativeProcess $install 50 @($log,$stdout,$stderr)
             $receipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/paraformer-zh-streaming/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
             $py = Join-Path $env:MC_NATIVE_HOME "asr-runtime-v1/funasr/$($receipt.generation)/python/python.exe"
             if (-not (Test-Path -LiteralPath $py)) { throw 'Missing verified runtime' }
+            $marker = "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/paraformer-zh-streaming/.mc-verified-revision"
+            if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne '609a2e83fe06c4db306c117e908b7bccbfade6f6') { throw 'Missing verified fixed Paraformer mirror' }
+            Copy-Item -LiteralPath $log -Destination "$env:MC_NATIVE_HOME/paraformer-install.log"
             $env:MC_ASR_OFFLINE = '1'
             $env:HF_HUB_OFFLINE = '1'
             $env:TRANSFORMERS_OFFLINE = '1'
@@ -115,6 +120,27 @@ jobs:
             $verifyErr = "$env:MC_NATIVE_HOME/verify.stderr.txt"
             $verify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $verifyOut -RedirectStandardError $verifyErr -ArgumentList @('--verify-local-asr','paraformer-zh-streaming',('"' + $py + '"'))
             Wait-NativeProcess $verify 8 @($verifyOut,$verifyErr)
+            Write-Output "Paraformer publisher mirror cold install and second offline verification passed."
+            Remove-Item Env:MC_ASR_OFFLINE,Env:HF_HUB_OFFLINE,Env:TRANSFORMERS_OFFLINE -ErrorAction SilentlyContinue
+            $nanoOut = "$env:MC_NATIVE_HOME/nano-install.stdout.txt"
+            $nanoErr = "$env:MC_NATIVE_HOME/nano-install.stderr.txt"
+            $nano = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $nanoOut -RedirectStandardError $nanoErr -ArgumentList @('--install-local-asr-test','fun-asr-nano','--allow-downloads','--cpu-only','--prefer-hf-mirror')
+            Wait-NativeProcess $nano 50 @($log,$nanoOut,$nanoErr)
+            $nanoReceipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/fun-asr-nano/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+            if ($nanoReceipt.generation -ne $receipt.generation) { throw 'FunASR did not reuse the verified shared runtime' }
+            $generations = @(Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/funasr" -Directory)
+            if ($generations.Count -ne 1) { throw 'Unexpected duplicate FunASR environment' }
+            $nanoMarker = "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/fun-asr-nano/.mc-verified-revision"
+            if ((Get-Content -LiteralPath $nanoMarker -Raw).Trim() -ne '20f42c348597488bb9f5a11f1bae073b6b14a440') { throw 'Missing verified fixed Nano mirror' }
+            Copy-Item -LiteralPath $log -Destination "$env:MC_NATIVE_HOME/nano-install.log"
+            $env:MC_ASR_OFFLINE = '1'
+            $env:HF_HUB_OFFLINE = '1'
+            $env:TRANSFORMERS_OFFLINE = '1'
+            $nanoVerifyOut = "$env:MC_NATIVE_HOME/nano-verify.stdout.txt"
+            $nanoVerifyErr = "$env:MC_NATIVE_HOME/nano-verify.stderr.txt"
+            $nanoVerify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $nanoVerifyOut -RedirectStandardError $nanoVerifyErr -ArgumentList @('--verify-local-asr','fun-asr-nano',('"' + $py + '"'))
+            Wait-NativeProcess $nanoVerify 8 @($nanoVerifyOut,$nanoVerifyErr)
+            Write-Output "Nano publisher mirror, second offline verification and same FunASR generation passed."
           } finally {
             Get-Content "$env:MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" -Tail 100 -ErrorAction SilentlyContinue
             Get-Content "$env:MC_NATIVE_HOME/*.txt" -Tail 30 -ErrorAction SilentlyContinue
@@ -127,6 +153,7 @@ jobs:
           path: |
             ${{ runner.temp }}/mc-local-asr-clean/asr-runtime-v1/logs/*.log
             ${{ runner.temp }}/mc-local-asr-clean/*.txt
+            ${{ runner.temp }}/mc-local-asr-clean/*.log
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload verified Windows packages

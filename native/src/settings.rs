@@ -1337,7 +1337,7 @@ impl Desk {
         let selected = Model::from_route(&self.draft.backend, &self.draft.local_model);
         let busy = self.local_install.running();
         title(ui, p, t("一键安装本地识别", "Install local recognition"));
-        subtle(ui,p,t("轻量安装包不含推理环境和权重。点击安装才会联网，按需下载公开模型和独立 Python 环境，不调用付费 API，不录音。请预留约 15 GB 空间和数 GB 下载流量。", "The lightweight app does not bundle weights or the runtime. Clicking Install downloads the public model and an isolated Python runtime; no paid API or microphone. Allow about 15 GB disk and several GB of downloads."));
+        subtle(ui,p,t("轻量安装包不含推理环境和权重。点击安装才会联网，按需下载公开模型和独立 Python 环境，不调用付费 API，不录音。Fun-ASR-Nano 官方完整模型约 2.15 GB，推理依赖另计。CPU 或 Mac 建议预留 10 GB，Windows CUDA 建议预留 20 GB。", "The lightweight app does not bundle weights or the runtime. Clicking Install downloads the public model and an isolated Python runtime; no paid API or microphone. Fun-ASR-Nano model files are about 2.15 GB, plus inference dependencies. Allow 10 GB free disk for CPU/Mac or 20 GB for Windows CUDA."));
         if let Some(model) = selected {
             if !model.automatic_supported() {
                 subtle(ui,p,t("当前系统或芯片仅支持测试已有环境，不能自动安装此模型。", "This OS/architecture can test an existing environment, but cannot install this model automatically."));
@@ -1368,6 +1368,19 @@ impl Desk {
                 {
                     self.draft.python = path.to_string_lossy().into_owned();
                 }
+            }
+            if model.supports_mirror() {
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(
+                        &mut self.local_install.prefer_mirror,
+                        t(
+                            "改用模型作者的 Hugging Face 官方镜像下载",
+                            "Use the publisher's official Hugging Face mirror",
+                        ),
+                    ),
+                );
+                subtle(ui,p,t("默认 ModelScope（国内推荐）。如果当前网络下载较慢，可改选同一模型的 HF 官方镜像，安装后校验文件哈希，不会自动切换下载源。已有完整缓存优先复用。","ModelScope is the default (recommended in mainland China). Choose the same publisher's HF mirror if your network is slow. File hashes are verified; the app does not switch sources automatically. Complete existing caches are reused first."));
             }
             if cfg!(windows) && model != Model::Whisper {
                 ui.add_enabled(
@@ -1411,6 +1424,10 @@ impl Desk {
                     Phase::Weights => t(
                         "获取模型权重（可能耗时较长）",
                         "Downloading model weights (may take a while)",
+                    ),
+                    Phase::WeightsMirror => t(
+                        "检查缓存／按选择下载官方 HF 同权重",
+                        "Checking cache / downloading the selected official HF checkpoint",
                     ),
                     Phase::Test => t(
                         "离线试转写，验证环境",

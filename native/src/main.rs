@@ -123,16 +123,19 @@ fn main() {
             eprintln!("Unknown local ASR model");
             std::process::exit(2);
         };
+        let flags = args.get(3..).unwrap_or_default();
+        let cpu_only = flags.iter().any(|arg| arg == "--cpu-only");
+        let prefer_mirror = flags.iter().any(|arg| arg == "--prefer-hf-mirror");
         if std::env::var_os("MC_NATIVE_HOME").is_none()
-            || args.len() < 3
-            || args.len() > 4
-            || args[2] != "--allow-downloads"
-            || args.get(3).is_some_and(|arg| arg != "--cpu-only")
+            || args.get(2).is_none_or(|arg| arg != "--allow-downloads")
+            || flags.len() != usize::from(cpu_only) + usize::from(prefer_mirror)
+            || (prefer_mirror && !model.supports_mirror())
         {
-            eprintln!("Usage (isolated MC_NATIVE_HOME required): --install-local-asr-test MODEL --allow-downloads [--cpu-only]");
+            eprintln!("Usage (isolated MC_NATIVE_HOME required): --install-local-asr-test MODEL --allow-downloads [--cpu-only] [--prefer-hf-mirror]");
             std::process::exit(2);
         }
-        match meeting_copilot_native::asr_install::install_for_test(model, args.len() == 4) {
+        match meeting_copilot_native::asr_install::install_for_test(model, cpu_only, prefer_mirror)
+        {
             Ok(path) => println!("Verified local ASR runtime: {}", path.display()),
             Err(error) => {
                 eprintln!("Local ASR installation failed: {error}");

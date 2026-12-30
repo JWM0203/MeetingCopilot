@@ -45,6 +45,26 @@ class FunasrDeviceTest(unittest.TestCase):
                     model_source("repo/model", "alias", required, offline=True, snapshot=snapshot)
                 self.assertTrue(all(call.kwargs["local_files_only"] for call in snapshot.call_args_list))
 
+    def test_verified_mirror_remains_usable_with_a_corrupt_primary_cache(self):
+        with TemporaryDirectory() as root, TemporaryDirectory() as mirror:
+            required = ["model.pt", "config.yaml"]
+            snapshot = Mock(return_value=root)
+            for name in required:
+                (Path(mirror) / name).write_bytes(b"mirror")
+            # No verification marker must not expose a partial mirror.
+            with self.assertRaises(FileNotFoundError):
+                model_source("repo/model", "alias", required, offline=True,
+                             snapshot=snapshot, mirror=mirror, mirror_revision="pinned")
+            (Path(mirror) / ".mc-verified-revision").write_text("pinned")
+            self.assertEqual(model_source("repo/model", "alias", required, offline=True,
+                                         snapshot=snapshot, mirror=mirror, mirror_revision="pinned"), mirror)
+            for name in required:
+                (Path(root) / name).write_bytes(b"primary")
+            self.assertEqual(model_source("repo/model", "alias", required, offline=True,
+                                         snapshot=snapshot, mirror=mirror, mirror_revision="pinned"), mirror)
+            self.assertEqual(model_source("repo/model", "alias", required, offline=True,
+                                         snapshot=snapshot), root)
+
     def test_auto_order_is_cuda_then_mps_then_cpu(self):
         self.assertEqual(device_candidates("auto", _Torch(cuda=True, mps=True)), ["cuda:0", "cpu"])
         self.assertEqual(device_candidates("auto", _Torch(mps=True)), ["mps", "cpu"])
