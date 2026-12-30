@@ -83,6 +83,12 @@ def _source(nano: bool) -> str:
     )
 
 
+# one worker: serialize inference across sessions (them/me)
+_executor = ThreadPoolExecutor(max_workers=1)
+_models = {"stream": None, "oneshot": None}
+_infer_ms: list = []  # rolling per-call latency
+
+
 def _load_models(model_arg: str, device: str, torch):
     """Load/warm the selected model(s) on one concrete device."""
     from funasr import AutoModel

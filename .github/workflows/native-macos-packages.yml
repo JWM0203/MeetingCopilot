@@ -107,6 +107,8 @@ jobs:
         run: |
           python3 -B native/src/asr/test_prefetch.py
           python3 -B -m unittest discover -s test -p test_funasr_device.py
+          python3 -m pip --disable-pip-version-check --no-input install --only-binary=:all: --target "$RUNNER_TEMP/mc-sidecar-qa" 'numpy==2.4.6'
+          PYTHONPATH="$RUNNER_TEMP/mc-sidecar-qa" python3 -B test/test_funasr_sidecar_boot.py
       - name: Explicitly requested branch cold-install and offline local ASR gate
         if: github.ref_name == 'codex/release-native-local-asr' && contains(github.event.head_commit.message, '[mac-cold-asr]')
         timeout-minutes: 45

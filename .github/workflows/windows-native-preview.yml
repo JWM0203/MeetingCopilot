@@ -33,6 +33,10 @@ jobs:
         run: |
           python -B native/src/asr/test_prefetch.py
           python -B -m unittest discover -s test -p test_funasr_device.py
+          $sidecarQa = Join-Path $env:RUNNER_TEMP 'mc-sidecar-qa'
+          python -m pip --disable-pip-version-check --no-input install --only-binary=:all: --target $sidecarQa 'numpy==2.4.6'
+          $env:PYTHONPATH = $sidecarQa
+          python -B test/test_funasr_sidecar_boot.py
       - name: Test, build installer and check the portable file list
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
