@@ -7,7 +7,7 @@ on:
         description: "Optional stable release tag (e.g. native-v0.3.0). Reuse its verified ZIP instead of rebuilding."
         required: false
   push:
-    branches: ['codex/release-native-*']
+    branches: ['codex/release-native-*', 'codex/macos-sonoma-compat']
     paths:
       - 'native/**'
       - '.github/workflows/native-macos-packages.yml'
@@ -44,8 +44,15 @@ jobs:
           [[ "$(uname -m)" == "$MC_MAC_ARCH" ]]
           sw_vers
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          xcrun clang -fobjc-arc -arch "$MC_MAC_ARCH" -mmacosx-version-min=14.2 \
+            -framework Foundation -framework CoreAudio native/macos/TapDescription.m \
+            native/tests/macos/tap_description_check.m -o "$RUNNER_TEMP/tap-description-check"
+          "$RUNNER_TEMP/tap-description-check"
           cargo test --release --locked --manifest-path native/Cargo.toml
           bash native/build-macos.sh
+          if nm -u native/target/release/libMeetingBridge.dylib | grep -F 'CATapDescriptionC9CoreAudioE18excludingProcesses9deviceUID6stream'; then
+            echo "Incompatible Swift initializer is still imported"; exit 1
+          fi
       - name: Fetch and verify the published app without recompiling
         if: ${{ inputs.release_tag != '' }}
         shell: bash

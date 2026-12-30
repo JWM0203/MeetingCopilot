@@ -13,3 +13,17 @@ workflows:
       - sonoma-compat-results/**/launch.log
       - sonoma-compat-results/*.txt
       - sonoma-compat-results/*.log
+  sonoma-package:
+    name: MeetingCopilot Sonoma ARM64 full package
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: "16.0"
+    scripts:
+      - name: Build and test native Rust package
+        script: bash native/tests/macos/sonoma_package.sh
+    artifacts:
+      - sonoma-package-results/*.dmg
+      - sonoma-package-results/*.zip
+      - sonoma-package-results/*.txt
+      - sonoma-package-results/*.log
