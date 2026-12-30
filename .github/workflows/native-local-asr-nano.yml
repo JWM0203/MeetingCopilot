@@ -10,10 +10,6 @@ jobs:
   nano:
     runs-on: macos-15
     timeout-minutes: 75
-    env:
-      MC_NATIVE_HOME: ${{ runner.temp }}/mc-nano-cold
-      HF_HOME: ${{ runner.temp }}/mc-nano-cold/hf-cache
-      MODELSCOPE_CACHE: ${{ runner.temp }}/mc-nano-cold/ms-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(uname -m)" == arm64 ]]
+          printf 'MC_NATIVE_HOME=%s/mc-nano-cold\nHF_HOME=%s/mc-nano-cold/hf-cache\nMODELSCOPE_CACHE=%s/mc-nano-cold/ms-cache\n' "$RUNNER_TEMP" "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           base=db8d61446ff258ddbe168c7c48c7df1e7d406edc
           git fetch --no-tags --depth=1 origin "$base"
           git diff --exit-code "$base" HEAD -- native resources tools requirements-funasr.txt requirements-moss.txt
