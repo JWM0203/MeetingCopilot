@@ -34,8 +34,13 @@ jobs:
       - name: Unit tests (no provider credentials)
         run: npm test
       - name: Install pinned NumPy for real sidecar boot unit test (no models)
+        shell: bash
         run: |
+          set -euo pipefail
           python -m pip --isolated --disable-pip-version-check --no-input install --only-binary=:all: numpy==2.4.6
+          # Windows py -3 can select a different interpreter than setup-python.
+          # The existing test runner honors this exact interpreter override.
+          python -c 'import sys,numpy; assert numpy.__version__ == "2.4.6"; print("MC_PYTHON=" + sys.executable)' >> "$GITHUB_ENV"
       - name: Python sidecar unit tests (no models)
         run: npm run test:python
       - name: Build
