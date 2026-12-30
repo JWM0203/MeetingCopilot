@@ -17,30 +17,38 @@ Live transcription of the other side · first-person teleprompter answers · cap
 
 </div>
 
-## Native desktop 0.3.0
+## Native desktop 0.3.2 · Stable
 
-[Pair your phone](#remote-control) for microphone input and live captions. On the desktop, follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python. Local inference requires a separate Python environment and model files.
+[Pair your phone](#remote-control) for microphone input and live captions. On the desktop, follow the transcript and translation on the left. Select a line to get a suggested reply on the right. Both platforms share a Rust interface. Cloud transcription runs without Electron, a browser engine or Python.
+
+0.3.2 adds a macOS Core Audio startup compatibility fix, the top-right heart with offline author-support QR codes, and optional Beta update notices (stable only by default; download manually). All native installation packages are the same lightweight edition, with local ASR installed on demand.
 
 [![Download the 48-second English demo of live captions, translation and suggested replies on desktop and mobile](docs/media/film-0.3.0-en.jpg)](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-en.mp4)
 
 [English demo · 48 s · MP4 · 51.5 MB](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-en.mp4) · [中文演示](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-0.3.0-zh-CN.mp4) · [Desktop screenshot](docs/windows/native/meeting-en.png)
 
-*The film uses a sample meeting. Phone controls are translated for the demo. The browser in 0.3.0 uses Chinese labels.*
+*The film and screenshot are historical 0.3.0 demonstrations of a sample meeting. Phone controls are translated for the demo. The browser in 0.3.0 uses Chinese labels.*
 
 ### Choose a package
 
-[0.3.0 release notes](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/SHA256SUMS.txt) · [Legacy Electron downloads](#download)
+[0.3.2 release notes](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.2) · [SHA-256 checksums](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/SHA256SUMS.txt) · [Legacy Electron downloads](#download)
+
+Previous versions: [0.3.0 stable](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.0) · [0.3.1 prerelease](https://github.com/JWM0203/MeetingCopilot/releases/tag/native-v0.3.1)
 
 | Computer | Download | Checks and setup |
 | --- | --- | --- |
-| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64-setup.exe) · 4.26 MiB | Creates desktop and Start menu shortcuts with the app logo. Run the installer again to restore them. |
-| Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip) · 5.69 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
-| Apple silicon Mac | **[DMG installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.dmg)** · 6.87 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-arm64.zip) · 5.97 MiB | Choose arm64 if **About This Mac** lists an Apple M-series chip. |
-| Intel Mac | **[DMG installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.dmg)** · 7.06 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-macos-x64.zip) · 6.14 MiB | Choose x64 if **About This Mac** lists an Intel processor. |
+| Windows x64 | [EXE installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-win-x64-setup.exe) · 4.42 MiB | Creates desktop and Start menu shortcuts with the app logo. Run the installer again to restore them. |
+| Windows x64 | [Portable ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-win-x64.zip) · 5.87 MiB | Extract the folder and run `MeetingCopilot.exe` with its supporting files |
+| Apple silicon Mac | **[DMG installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-macos-arm64.dmg)** · 7.05 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-macos-arm64.zip) · 6.14 MiB | Choose arm64 if **About This Mac** lists an Apple M-series chip. |
+| Intel Mac | **[DMG installer](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-macos-x64.dmg)** · 7.24 MiB · [ZIP](https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.2/MeetingCopilot-Native-0.3.2-macos-x64.zip) · 6.32 MiB | Choose x64 if **About This Mac** lists an Intel processor. |
 
 **Install on macOS 14.2 or later.** Open the DMG and drag MeetingCopilot to **Applications**. Eject the disk image, then launch the app from **Applications**. For the ZIP, extract `MeetingCopilot.app` and drag it to **Applications**.
 
-Each DMG contains the original 0.3.0 app, [tested on its native CPU with 48 offline demo frames on macOS 15](https://github.com/JWM0203/MeetingCopilot/actions/runs/50225402038). Both [Apple silicon](https://github.com/JWM0203/MeetingCopilot/actions/runs/51964591379) and [Intel](https://github.com/JWM0203/MeetingCopilot/actions/runs/51962890670/job/160659973604) images passed mount, copy, architecture and signature checks. The Mac apps are ad hoc signed and have not been notarized by Apple. Windows packages are unsigned. Check the SHA-256 sums above. If the OS blocks the app, you can build from source. Mac tests did not cover live audio, internet relay sessions with cloud providers or screen sharing.
+The 0.3.2 candidate packages passed DMG mount, copy, architecture, signature and 52-frame offline demo checks on macOS 15 ([Apple silicon](https://github.com/JWM0203/MeetingCopilot/actions/runs/52729752459/job/163205468046) · [Intel](https://github.com/JWM0203/MeetingCopilot/actions/runs/52729752459/job/163195989476)). [Windows](https://github.com/JWM0203/MeetingCopilot/actions/runs/52729818163/job/163196205616) passed installer, shortcuts and 52-frame demo checks using test-only software rendering (not shipped). The older macOS startup fix was verified at source level; this integrated package has not been retested on the older OS. Mac apps are ad hoc signed, not notarized; Windows packages are unsigned. Check SHA-256 above and build from source if blocked. Physical meeting audio, screen sharing and cross-network cloud services were outside this acceptance run.
+
+### One-click local ASR (optional)
+
+In **Settings → Audio → Speech recognition**, select a local model (Fun-ASR-Nano recommended; Paraformer for Chinese streaming) and click **Install and verify (allow downloads)**. The app reuses a working runtime or installs isolated Python, inference dependencies and weights, then verifies by decoding built-in speech offline. ModelScope is the default; you may explicitly choose the publisher’s official Hugging Face mirror. Cloud-only use downloads none of these components. Nano’s model files are about 2.15 GB; dependencies are extra. Reserve about 10 GB for CPU/Mac or 20 GB for Windows CUDA. Intel Macs support one-click Whisper; other local models retain manual setup. FunASR MPS on Apple silicon and official mirror CPU on Windows were tested; Windows default ModelScope verification is pending, actual CUDA and MOSS are untested. [Installation and platform guide](native/LOCAL-ASR-INSTALL.md)
 
 ### Remote Control
 
@@ -65,7 +73,7 @@ This QR opens the [Remote Control guide](docs/remote-control/README.md). To pair
 
 ### Architecture and performance
 
-**The Windows x64 installer shrank 97.8%, from 190.53 MiB in [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) to 4.26 MiB.** The native packages omit Chromium and Node.js. Optional Python environments and local model weights require additional storage.
+**The Windows x64 installer shrank 97.7%, from 190.53 MiB in [Electron 0.2.0-beta.2](https://github.com/JWM0203/MeetingCopilot/releases/tag/v0.2.0-beta.2) to 4.42 MiB in 0.3.2.** The native packages omit Chromium and Node.js. Optional Python environments and local model weights require additional storage.
 
 | Component | Electron desktop | Native desktop |
 | --- | --- | --- |
@@ -89,7 +97,7 @@ Each build ran once to warm up, then five times in alternating order. Values are
 
 ### Build the native app from source
 
-These commands check out the 0.3.0 tag. See [Development](#development) for the legacy Electron npm commands. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
+These commands check out the 0.3.2 tag. See [Development](#development) for the legacy Electron npm commands. Run one platform block from a new working directory. If already at the root of the same revision, skip `git clone` and `cd`. The first build downloads Rust dependencies. Quit any other native instance before launching. Cloud use requires no npm, Node.js or Python.
 
 #### Windows x64 · PowerShell 7
 
@@ -100,8 +108,8 @@ git --version
 rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
 $env:RUSTUP_TOOLCHAIN = '1.95.0-x86_64-pc-windows-msvc'
 rustc --version
-git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
-cd MeetingCopilot-0.3.0
+git clone --depth 1 --branch native-v0.3.2 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.2
+cd MeetingCopilot-0.3.2
 $dist = ./native/build-windows.ps1 -PortableOnly | Select-Object -Last 1
 & (Join-Path $dist 'portable/MeetingCopilot.exe')
 ```
@@ -120,8 +128,8 @@ export RUSTUP_TOOLCHAIN=1.95.0
 export MACOSX_DEPLOYMENT_TARGET=14.2
 export CARGO_BUILD_JOBS=2
 export RUST_MIN_STACK=33554432
-git clone --depth 1 --branch native-v0.3.0 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.0
-cd MeetingCopilot-0.3.0
+git clone --depth 1 --branch native-v0.3.2 https://github.com/JWM0203/MeetingCopilot.git MeetingCopilot-0.3.2
+cd MeetingCopilot-0.3.2
 set -o pipefail
 log=$(mktemp)
 cargo test --release --locked --manifest-path native/Cargo.toml && \
@@ -225,8 +233,8 @@ The transcript pane reports loading, connection and signal status. Local models 
 
 | Route | Model or provider | Requirements |
 |---|---|---|
-| Local realtime | Fun-ASR-Nano, streaming Chinese Paraformer, experimental MOSS-Transcribe-Diarize | Select a Python environment with the matching dependencies and weights. First use may download models |
-| Local Whisper | large-v3-turbo by default, or an existing directory via `MC_WHISPER_MODEL` | faster-whisper and NumPy, with CUDA and CPU fallback |
+| Local realtime | Fun-ASR-Nano, streaming Chinese Paraformer, experimental MOSS-Transcribe-Diarize | One-click install and verification on Windows x64 and Apple silicon; manual runtime on Intel Mac |
+| Local Whisper | large-v3-turbo by default, or an existing directory via `MC_WHISPER_MODEL` | One-click install and verification on all three platforms; CPU fallback |
 | Cloud realtime | DashScope fun-asr-realtime, paraformer-realtime-v2 or compatible service | WebSocket endpoint and a dedicated key |
 | Cloud segments | MiMo mimo-v2.5-asr or compatible service | HTTPS endpoint and a dedicated key for audio segments |
 
