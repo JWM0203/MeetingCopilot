@@ -1154,7 +1154,7 @@ impl Desk {
             ui.add(egui::Label::new(RichText::new(why).color(p.fg).size(13.)).wrap());
         } else if !self.demo {
             let cloud = self.draft.backend.starts_with("cloud");
-            let enabled = !self.probe_busy;
+            let enabled = !self.probe_busy && !self.local_install.running();
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(enabled, egui::Button::new(t("试转写", "Test speech")))
@@ -1259,6 +1259,9 @@ impl Desk {
                 ),
             );
         }
+        if !self.demo && (self.draft.backend.starts_with("local") || self.local_install.running()) {
+            self.local_asr_install_ui(ui, p, en);
+        }
         if self.draft.backend.starts_with("local") && !self.demo {
             edit(ui, p, "Python", &mut self.draft.python, false);
             subtle(
@@ -1271,7 +1274,7 @@ impl Desk {
             );
             if ui
                 .add_enabled(
-                    !self.probe_busy,
+                    !self.probe_busy && !self.local_install.running(),
                     egui::Button::new(t("测试本地识别服务", "Test local ASR service")),
                 )
                 .clicked()
@@ -1345,6 +1348,163 @@ impl Desk {
                     }
                 }
             });
+    }
+}
+
+impl Desk {
+    fn local_asr_install_ui(&mut self, ui: &mut Ui, p: Palette, en: bool) {
+        use meeting_copilot_native::asr_install::{self, Model, Phase, State};
+        let t = |zh, eng| label(en, zh, eng);
+        let selected = Model::from_route(&self.draft.backend, &self.draft.local_model);
+        let busy = self.local_install.running();
+        title(ui, p, t("一键安装本地识别", "Install local recognition"));
+        subtle(ui,p,t("轻量安装包不含推理环境和权重。点击安装才会联网，按需下载公开模型和独立 Python 环境，不调用付费 API，不录音。Fun-ASR-Nano 官方完整模型约 2.15 GB，推理依赖另计。CPU 或 Mac 建议预留 10 GB，Windows CUDA 建议预留 20 GB。", "The lightweight app does not bundle weights or the runtime. Clicking Install downloads the public model and an isolated Python runtime; no paid API or microphone. Fun-ASR-Nano model files are about 2.15 GB, plus inference dependencies. Allow 10 GB free disk for CPU/Mac or 20 GB for Windows CUDA."));
+        if let Some(model) = selected {
+            if !model.automatic_supported() {
+                subtle(ui,p,t("当前系统或芯片仅支持测试已有环境，不能自动安装此模型。", "This OS/architecture can test an existing environment, but cannot install this model automatically."));
+            }
+            if model.custom_whisper() {
+                subtle(
+                    ui,
+                    p,
+                    t(
+                        "自定义 Whisper 模型请沿用手动安装方式。",
+                        "Use manual installation for a custom Whisper model.",
+                    ),
+                );
+            }
+            if let Some(path) = asr_install::python(model) {
+                subtle(
+                    ui,
+                    p,
+                    t(
+                        "检测到以前通过内置语音验证的环境。",
+                        "An environment previously verified with built-in speech is available.",
+                    ),
+                );
+                if !busy
+                    && ui
+                        .button(t("使用已安装环境", "Use installed runtime"))
+                        .clicked()
+                {
+                    self.draft.python = path.to_string_lossy().into_owned();
+                }
+            }
+            if model.supports_mirror() {
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(
+                        &mut self.local_install.prefer_mirror,
+                        t(
+                            "改用模型作者的 Hugging Face 官方镜像下载",
+                            "Use the publisher's official Hugging Face mirror",
+                        ),
+                    ),
+                );
+                subtle(ui,p,t("默认 ModelScope（国内推荐）。如果当前网络下载较慢，可改选同一模型的 HF 官方镜像，安装后校验文件哈希，不会自动切换下载源。已有完整缓存优先复用。","ModelScope is the default (recommended in mainland China). Choose the same publisher's HF mirror if your network is slow. File hashes are verified; the app does not switch sources automatically. Complete existing caches are reused first."));
+            }
+            if cfg!(windows) && model != Model::Whisper {
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(
+                        &mut self.local_install.cpu_only,
+                        t(
+                            "新装 CPU 版依赖（仍优先复用已验证环境）",
+                            "CPU packages for new runtime (verified existing runtime reused first)",
+                        ),
+                    ),
+                );
+            }
+            let can_install = !busy
+                && !self.probe_busy
+                && !self.main_active()
+                && !self.inputs.iter().any(|i| i.active())
+                && !model.custom_whisper();
+            if ui
+                .add_enabled(
+                    can_install,
+                    egui::Button::new(t(
+                        "同意下载并安装／验证",
+                        "Install and verify (allow downloads)",
+                    )),
+                )
+                .clicked()
+            {
+                self.local_install.start(model, self.draft.python.clone());
+            }
+        }
+        match &self.local_install.state {
+            State::Idle => {}
+            State::Busy(phase, bytes) => {
+                let name = match phase {
+                    Phase::Existing => t("检查已有环境", "Checking existing runtime"),
+                    Phase::Python => t("下载并校验 Python", "Downloading and checking Python"),
+                    Phase::Unpack => t("解压 Python", "Extracting Python"),
+                    Phase::Dependencies => t("安装推理依赖", "Installing inference dependencies"),
+                    Phase::Gpu => t("准备兼容的推理后端", "Preparing inference backend"),
+                    Phase::Weights => t(
+                        "获取模型权重（可能耗时较长）",
+                        "Downloading model weights (may take a while)",
+                    ),
+                    Phase::WeightsMirror => t(
+                        "检查缓存／按选择下载官方 HF 同权重",
+                        "Checking cache / downloading the selected official HF checkpoint",
+                    ),
+                    Phase::Test => t(
+                        "离线试转写，验证环境",
+                        "Verifying with offline sample speech",
+                    ),
+                };
+                ui.label(format!(
+                    "{}: {name}",
+                    self.local_install.model.map(Model::label).unwrap_or("ASR")
+                ));
+                if let Some((a, b)) = bytes {
+                    ui.add(egui::ProgressBar::new(*a as f32 / *b as f32).show_percentage());
+                } else {
+                    ui.spinner();
+                }
+                if ui.button(t("取消安装", "Cancel installation")).clicked() {
+                    self.local_install.cancel();
+                }
+            }
+            State::Ready(path) => {
+                ui.label(format!(
+                    "{}: {}",
+                    self.local_install.model.map(Model::label).unwrap_or("ASR"),
+                    t(
+                        "已通过真实离线试转写。",
+                        "Real offline sample transcription passed.",
+                    )
+                ));
+                if self.local_install.model == selected
+                    && ui
+                        .button(t(
+                            "使用此环境（随后保存设置）",
+                            "Use this runtime (then save settings)",
+                        ))
+                        .clicked()
+                {
+                    self.draft.python = path.to_string_lossy().into_owned();
+                }
+            }
+            State::Failed(code) => {
+                ui.label(format!(
+                    "{}: {code}",
+                    t(
+                        "安装或验证失败，可重试",
+                        "Install or verification failed; retry available"
+                    )
+                ));
+                subtle(ui,p,t("日志位于应用数据目录 asr-runtime-v1/logs/last-install.log。原有配置、会话和模型缓存不受影响。","See asr-runtime-v1/logs/last-install.log in app data. Existing settings, sessions and model caches are preserved."));
+            }
+            State::Cancelled => {
+                ui.label(t(
+                    "已取消。可重新安装，已缓存权重会优先复用。",
+                    "Cancelled. Retry to reuse cached model files.",
+                ));
+            }
+        }
     }
 }
 

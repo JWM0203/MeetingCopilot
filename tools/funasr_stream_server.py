@@ -69,13 +69,19 @@ def _source(nano: bool) -> str:
         required += ("multilingual.tiktoken", "Qwen3-0.6B/config.json", "Qwen3-0.6B/tokenizer.json")
     else:
         required += ("tokens.json", "am.mvn", "seg_dict")
+    # A native installer may explicitly choose the author's official HF
+    # mirror of the exact checkpoint. No mirror path is supplied by default.
     return model_source(
         NANO_MODEL_ID if nano else PARAFORMER_MODEL_ID,
         alias,
         required,
         offline=offline,
         snapshot=snapshot_download,
+        mirror=os.environ.get("MC_ASR_VERIFIED_MODEL_DIR"),
+        mirror_revision=("20f42c348597488bb9f5a11f1bae073b6b14a440" if nano else
+                         "609a2e83fe06c4db306c117e908b7bccbfade6f6"),
     )
+
 
 # one worker: serialize inference across sessions (them/me)
 _executor = ThreadPoolExecutor(max_workers=1)
@@ -95,7 +101,7 @@ def _load_models(model_arg: str, device: str, torch):
         log.info("gpu: %s", torch.cuda.get_device_name(0))
 
     if model_arg in ("nano", "both"):
-        log.info("loading %s (first run downloads ~1.7GB from ModelScope)...", NANO_MODEL_ID)
+        log.info("loading %s (complete model files ~2.15 GB; inference dependencies separate)...", NANO_MODEL_ID)
         m = AutoModel(model=_source(True), disable_update=True, disable_pbar=True,
                       device=device)
         # NOTE: nano's generate_chatml only accepts a file path (str) or a
@@ -103,7 +109,7 @@ def _load_models(model_arg: str, device: str, torch):
         m.generate(input=torch.from_numpy(np.zeros(SAMPLE_RATE, dtype=np.float32)))  # warm
         _models["oneshot"] = m
     if model_arg in ("paraformer", "both"):
-        log.info("loading paraformer-zh-streaming (first run downloads ~880MB from ModelScope)...")
+        log.info("loading paraformer-zh-streaming (complete model files ~0.89 GB; inference dependencies separate)...")
         m = AutoModel(model=_source(False), disable_update=True,
                       disable_pbar=True, device=device)
         m.generate(

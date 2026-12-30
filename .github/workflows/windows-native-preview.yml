@@ -15,7 +15,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 145
     defaults:
       run:
         shell: pwsh
@@ -29,6 +29,14 @@ jobs:
         run: cargo +1.95.0 clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - name: Test Whisper language selection without weights
         run: python -B native/src/asr/test_whisper_language.py
+      - name: Test local installer cache guards without network
+        run: |
+          python -B native/src/asr/test_prefetch.py
+          python -B -m unittest discover -s test -p test_funasr_device.py
+          $sidecarQa = Join-Path $env:RUNNER_TEMP 'mc-sidecar-qa'
+          python -m pip --disable-pip-version-check --no-input install --only-binary=:all: --target $sidecarQa 'numpy==2.4.6'
+          $env:PYTHONPATH = $sidecarQa
+          python -B test/test_funasr_sidecar_boot.py
       - name: Test, build installer and check the portable file list
         env:
           RUSTUP_TOOLCHAIN: '1.95.0'
@@ -42,10 +50,144 @@ jobs:
           $package = $output[-1]
           if (-not (Test-Path -LiteralPath $package -PathType Container)) { throw 'Package output directory missing.' }
           "path=$package" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_HEAD_REF -eq 'codex/release-native-integration-0.3.2') {
+            foreach ($file in 'MeetingCopilot-Native-0.3.2-win-x64.zip','MeetingCopilot-Native-0.3.2-win-x64-setup.exe') {
+              if (-not (Test-Path -LiteralPath (Join-Path $package $file) -PathType Leaf)) { throw "Wrong candidate package version: $file" }
+            }
+          }
       - name: Verify normal-mode desktop shortcut, reinstall and uninstall
         env:
           PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
         run: ./native/test-installer-shortcut.ps1 -PackageDirectory $env:PACKAGE_DIRECTORY
+      - name: Opt-in Windows Paraformer and Nano publisher-mirror cold and shared-runtime gate
+        if: github.head_ref == 'codex/release-native-local-asr' || github.head_ref == 'codex/release-native-integration-0.3.2'
+        timeout-minutes: 120
+        env:
+          PACKAGE_DIRECTORY: ${{ steps.package.outputs.path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP 'mc-local-asr-package'
+          $archive = Get-ChildItem -LiteralPath $env:PACKAGE_DIRECTORY -Filter '*.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $dest
+          $exe = Join-Path $dest 'MeetingCopilot.exe'
+          $env:MC_NATIVE_HOME = Join-Path $env:RUNNER_TEMP 'mc-local-asr-clean'
+          $env:HF_HOME = Join-Path $env:MC_NATIVE_HOME 'hf-cache'
+          $env:MODELSCOPE_CACHE = Join-Path $env:MC_NATIVE_HOME 'ms-cache'
+          New-Item -ItemType Directory -Force -Path $env:MC_NATIVE_HOME | Out-Null
+          $log = "$env:MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log"
+          function Wait-NativeProcess($process, [int]$minutes, [string[]]$logs) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $last = @{}
+            $lastArchive = ''
+            while (-not $process.HasExited) {
+              foreach ($file in $logs) {
+                if (Test-Path -LiteralPath $file) {
+                  $info = Get-Item -LiteralPath $file -ErrorAction SilentlyContinue
+                  $tail = (Get-Content -LiteralPath $file -Tail 8 -ErrorAction SilentlyContinue) -join "`n"
+                  # Tail only on new content, but report file size and mtime on
+                  # every heartbeat. Do not fabricate weight/dependency progress.
+                  Write-Output ("[{0:N0}s] {1}: {2} bytes, mtime={3:o}" -f $watch.Elapsed.TotalSeconds,$info.Name,$info.Length,$info.LastWriteTimeUtc)
+                  if ($last[$file] -ne $tail) {
+                    Write-Output $tail
+                    $last[$file] = $tail
+                  }
+                } else {
+                  Write-Output ("[{0:N0}s] Waiting for {1}" -f $watch.Elapsed.TotalSeconds,(Split-Path $file -Leaf))
+                }
+              }
+              $archiveBytes = (Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/funasr/*/runtime.tar.gz" -ErrorAction SilentlyContinue | Select-Object -First 1).Length
+              if ($archiveBytes -and "$archiveBytes" -ne $lastArchive) {
+                Write-Output "Python bootstrap archive: $archiveBytes bytes"
+                $lastArchive = "$archiveBytes"
+              }
+              if ($watch.Elapsed.TotalMinutes -ge $minutes) {
+                Write-Output "Process exceeded $minutes-minute diagnostic deadline; terminating only its own process tree."
+                & taskkill.exe /PID $process.Id /T /F
+                throw "Native process exceeded diagnostic deadline ($minutes minutes)"
+              }
+              Start-Sleep -Seconds 20
+              $process.Refresh()
+            }
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) { throw "Native process exit code $($process.ExitCode)" }
+          }
+          try {
+            # The integration candidate only repeats the main Nano route.
+            # #19 separately verified cold Paraformer + shared runtime.
+            if ($env:GITHUB_HEAD_REF -eq 'codex/release-native-integration-0.3.2') {
+              $stdout = "$env:MC_NATIVE_HOME/integration-nano.stdout.txt"
+              $stderr = "$env:MC_NATIVE_HOME/integration-nano.stderr.txt"
+              $install = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ArgumentList @('--install-local-asr-test','fun-asr-nano','--allow-downloads','--cpu-only','--prefer-hf-mirror')
+              Wait-NativeProcess $install 50 @($log,$stdout,$stderr)
+              $receipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/fun-asr-nano/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+              $py = Join-Path $env:MC_NATIVE_HOME "asr-runtime-v1/funasr/$($receipt.generation)/python/python.exe"
+              if (-not (Test-Path -LiteralPath $py)) { throw 'Missing verified candidate runtime' }
+              $marker = "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/fun-asr-nano/.mc-verified-revision"
+              if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne '20f42c348597488bb9f5a11f1bae073b6b14a440') { throw 'Missing verified fixed candidate Nano mirror' }
+              $env:MC_ASR_OFFLINE = '1'
+              $env:HF_HUB_OFFLINE = '1'
+              $env:TRANSFORMERS_OFFLINE = '1'
+              $verifyOut = "$env:MC_NATIVE_HOME/integration-nano-verify.stdout.txt"
+              $verifyErr = "$env:MC_NATIVE_HOME/integration-nano-verify.stderr.txt"
+              $verify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $verifyOut -RedirectStandardError $verifyErr -ArgumentList @('--verify-local-asr','fun-asr-nano',('"' + $py + '"'))
+              Wait-NativeProcess $verify 8 @($verifyOut,$verifyErr)
+              if (-not (Select-String -LiteralPath $verifyOut -Pattern 'Local ASR offline transcript:' -Quiet)) { throw 'Candidate second offline transcript marker missing' }
+              Write-Output "Integration candidate 0.3.2 Nano publisher-mirror cold install and second offline CPU decode passed."
+              return
+            }
+            $stdout = "$env:MC_NATIVE_HOME/install.stdout.txt"
+            $stderr = "$env:MC_NATIVE_HOME/install.stderr.txt"
+            $install = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ArgumentList @('--install-local-asr-test','paraformer-zh-streaming','--allow-downloads','--cpu-only','--prefer-hf-mirror')
+            Wait-NativeProcess $install 50 @($log,$stdout,$stderr)
+            $receipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/paraformer-zh-streaming/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+            $py = Join-Path $env:MC_NATIVE_HOME "asr-runtime-v1/funasr/$($receipt.generation)/python/python.exe"
+            if (-not (Test-Path -LiteralPath $py)) { throw 'Missing verified runtime' }
+            $marker = "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/paraformer-zh-streaming/.mc-verified-revision"
+            if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne '609a2e83fe06c4db306c117e908b7bccbfade6f6') { throw 'Missing verified fixed Paraformer mirror' }
+            Copy-Item -LiteralPath $log -Destination "$env:MC_NATIVE_HOME/paraformer-install.log"
+            $env:MC_ASR_OFFLINE = '1'
+            $env:HF_HUB_OFFLINE = '1'
+            $env:TRANSFORMERS_OFFLINE = '1'
+            $verifyOut = "$env:MC_NATIVE_HOME/verify.stdout.txt"
+            $verifyErr = "$env:MC_NATIVE_HOME/verify.stderr.txt"
+            $verify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $verifyOut -RedirectStandardError $verifyErr -ArgumentList @('--verify-local-asr','paraformer-zh-streaming',('"' + $py + '"'))
+            Wait-NativeProcess $verify 8 @($verifyOut,$verifyErr)
+            Write-Output "Paraformer publisher mirror cold install and second offline verification passed."
+            Remove-Item Env:MC_ASR_OFFLINE,Env:HF_HUB_OFFLINE,Env:TRANSFORMERS_OFFLINE -ErrorAction SilentlyContinue
+            $nanoOut = "$env:MC_NATIVE_HOME/nano-install.stdout.txt"
+            $nanoErr = "$env:MC_NATIVE_HOME/nano-install.stderr.txt"
+            $nano = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $nanoOut -RedirectStandardError $nanoErr -ArgumentList @('--install-local-asr-test','fun-asr-nano','--allow-downloads','--cpu-only','--prefer-hf-mirror')
+            Wait-NativeProcess $nano 50 @($log,$nanoOut,$nanoErr)
+            $nanoReceipt = Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/ready/fun-asr-nano/*.json" | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+            if ($nanoReceipt.generation -ne $receipt.generation) { throw 'FunASR did not reuse the verified shared runtime' }
+            $generations = @(Get-ChildItem "$env:MC_NATIVE_HOME/asr-runtime-v1/funasr" -Directory)
+            if ($generations.Count -ne 1) { throw 'Unexpected duplicate FunASR environment' }
+            $nanoMarker = "$env:MC_NATIVE_HOME/asr-runtime-v1/mirror-cache/fun-asr-nano/.mc-verified-revision"
+            if ((Get-Content -LiteralPath $nanoMarker -Raw).Trim() -ne '20f42c348597488bb9f5a11f1bae073b6b14a440') { throw 'Missing verified fixed Nano mirror' }
+            Copy-Item -LiteralPath $log -Destination "$env:MC_NATIVE_HOME/nano-install.log"
+            $env:MC_ASR_OFFLINE = '1'
+            $env:HF_HUB_OFFLINE = '1'
+            $env:TRANSFORMERS_OFFLINE = '1'
+            $nanoVerifyOut = "$env:MC_NATIVE_HOME/nano-verify.stdout.txt"
+            $nanoVerifyErr = "$env:MC_NATIVE_HOME/nano-verify.stderr.txt"
+            $nanoVerify = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $nanoVerifyOut -RedirectStandardError $nanoVerifyErr -ArgumentList @('--verify-local-asr','fun-asr-nano',('"' + $py + '"'))
+            Wait-NativeProcess $nanoVerify 8 @($nanoVerifyOut,$nanoVerifyErr)
+            Write-Output "Nano publisher mirror, second offline verification and same FunASR generation passed."
+          } finally {
+            Get-Content "$env:MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" -Tail 100 -ErrorAction SilentlyContinue
+            Get-Content "$env:MC_NATIVE_HOME/*.txt" -Tail 30 -ErrorAction SilentlyContinue
+          }
+      - name: Preserve cold-install diagnostics
+        if: always() && (github.head_ref == 'codex/release-native-local-asr' || github.head_ref == 'codex/release-native-integration-0.3.2')
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-local-asr-diagnostics
+          path: |
+            ${{ runner.temp }}/mc-local-asr-clean/asr-runtime-v1/logs/*.log
+            ${{ runner.temp }}/mc-local-asr-clean/*.txt
+            ${{ runner.temp }}/mc-local-asr-clean/*.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload verified Windows packages
         uses: actions/upload-artifact@v4
         with:

@@ -66,6 +66,58 @@ pub fn transcribe_sample(cfg: &Config) -> Result<String, String> {
     }
 }
 
+/// Verify through a fresh owned sidecar and the normal decoder without
+/// touching microphone inputs, cloud endpoints, history or meeting settings.
+pub fn verify_local_sample(id: &str, python: &str) -> Result<String, String> {
+    if python.is_empty() || !std::path::Path::new(python).is_file() {
+        return Err("Invalid Python executable".into());
+    }
+    let model = if id == "whisper" {
+        Model::Whisper
+    } else {
+        Model::parse(id)?
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let host = Host::acquire_verified(model, python, &stop)?;
+    let mut engine = if model == Model::Whisper {
+        Engine::Whisper(host, WhisperLanguage("zh"))
+    } else {
+        let ep = Endpoint::at(&format!("ws://127.0.0.1:{}", host.port), id);
+        Engine::Realtime(
+            Box::new(Realtime::new(ep, "zh".into(), model == Model::Nano)),
+            Some(host),
+        )
+    };
+    let (send, replies) = mpsc::channel();
+    let events = Events { me: false, send };
+    let (tx, rx) = mpsc::channel();
+    let mut end = now().saturating_sub(5000);
+    let pcm = sample("zh")
+        .into_iter()
+        .chain(std::iter::repeat_n(0., 9600))
+        .collect::<Vec<_>>();
+    for block in pcm.chunks(1600) {
+        end += block.len() as u64 / 16;
+        tx.send(input::Packet {
+            samples: block.to_vec(),
+            end,
+        })
+        .map_err(|_| "ASR stopped")?;
+    }
+    drop(tx);
+    engine.listen(rx, "zh", &events)?;
+    let words = replies
+        .try_iter()
+        .filter(|e| e["kind"] == "segment")
+        .filter_map(|e| e["text"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !words.chars().any(char::is_alphanumeric) {
+        return Err("No finalized transcript from local model".into());
+    }
+    Ok(words)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

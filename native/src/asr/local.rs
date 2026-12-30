@@ -45,7 +45,15 @@ impl Model {
             _ => Err("未知本地模型 · Unknown local model".into()),
         }
     }
-    fn python(self, explicit: &str) -> Result<PathBuf, String> {
+    fn installer_model(self) -> crate::asr_install::Model {
+        match self {
+            Self::Nano => crate::asr_install::Model::Nano,
+            Self::Paraformer => crate::asr_install::Model::Paraformer,
+            Self::Moss => crate::asr_install::Model::Moss,
+            Self::Whisper => crate::asr_install::Model::Whisper,
+        }
+    }
+    pub(super) fn python(self, explicit: &str) -> Result<PathBuf, String> {
         let (variable, venv, conda) = match self {
             Self::Moss => ("MC_MOSS_PYTHON", ".venv-moss", "moss-asr"),
             Self::Whisper => ("MC_WHISPER_PYTHON", ".venv-whisper", "whisper"),
@@ -57,6 +65,9 @@ impl Model {
         }
         if let Some(python) = env::var_os(variable).filter(|p| !p.is_empty()) {
             return Ok(python.into());
+        }
+        if let Some(python) = crate::asr_install::python(self.installer_model()) {
+            return Ok(python);
         }
         #[cfg(target_os = "macos")]
         {
@@ -163,7 +174,12 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn spawn(mut command: Command, model: Model, stop: &Stop) -> Result<(Self, u16), String> {
+    fn spawn(
+        mut command: Command,
+        model: Model,
+        stop: &Stop,
+        diagnostic: bool,
+    ) -> Result<(Self, u16), String> {
         let whisper = model == Model::Whisper;
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
@@ -174,7 +190,7 @@ impl Process {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(if cfg!(test) {
+            .stderr(if cfg!(test) || diagnostic {
                 Stdio::inherit()
             } else {
                 Stdio::null()
@@ -296,6 +312,21 @@ impl Host {
         }
     }
     pub fn acquire(model: Model, python: &str, stop: &Stop) -> Result<Arc<Self>, String> {
+        Self::acquire_inner(model, python, stop, false)
+    }
+    pub(super) fn acquire_verified(
+        model: Model,
+        python: &str,
+        stop: &Stop,
+    ) -> Result<Arc<Self>, String> {
+        Self::acquire_inner(model, python, stop, true)
+    }
+    fn acquire_inner(
+        model: Model,
+        python: &str,
+        stop: &Stop,
+        verify_owned: bool,
+    ) -> Result<Arc<Self>, String> {
         // Serialize model startup, but let a waiting second channel cancel.
         let mut hosts = loop {
             if stop.load(Ordering::Acquire) {
@@ -311,7 +342,7 @@ impl Host {
         if let Some(host) = hosts
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|h| h.model == model && h.interpreter == python && h.usable())
+            .find(|h| !verify_owned && h.model == model && h.interpreter == python && h.usable())
         {
             return Ok(host);
         }
@@ -321,8 +352,14 @@ impl Host {
             port: 0,
             process: None,
         };
+        let interpreter = model.python(python);
+        let managed = interpreter
+            .as_ref()
+            .is_ok_and(|p| crate::asr_install::is_managed_python(p));
         // Legacy manually managed sidecar. Never assign it to our job or kill it.
         if !cfg!(test)
+            && !verify_owned
+            && !managed
             && model != Model::Whisper
             && TcpStream::connect_timeout(
                 &([127, 0, 0, 1], EXTERNAL_PORT).into(),
@@ -333,7 +370,25 @@ impl Host {
             host.port = EXTERNAL_PORT;
         } else {
             let root = resources();
-            let mut cmd = python_command(&model.python(python)?);
+            let mut cmd = python_command(&interpreter?);
+            // The mirror cache is a native app-owned path, not an arbitrary
+            // environment override. It exists only after an explicit verified mirror download.
+            cmd.env_remove("MC_ASR_VERIFIED_MODEL_DIR");
+            if let Some(dir) = crate::asr_install::verified_mirror_dir(model.installer_model()) {
+                cmd.env("MC_ASR_VERIFIED_MODEL_DIR", dir);
+            }
+            if verify_owned || managed {
+                cmd.env("MC_ASR_OFFLINE", "1")
+                    .env("HF_HUB_OFFLINE", "1")
+                    .env("TRANSFORMERS_OFFLINE", "1")
+                    .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+                    .env("HF_HUB_DISABLE_TELEMETRY", "1")
+                    .env("PYTHONNOUSERSITE", "1")
+                    .env_remove("HF_TOKEN")
+                    .env_remove("HUGGING_FACE_HUB_TOKEN")
+                    .env_remove("PYTHONHOME")
+                    .env_remove("PYTHONPATH");
+            }
             cmd.current_dir(&root).args(["-B", "-u", "-X", "utf8"]);
             #[cfg(test)]
             cmd.args(["-c", include_str!("offline_test.py")]);
@@ -373,7 +428,7 @@ impl Host {
                 // process starting while the model downloads.
                 cmd.args(["--host", "127.0.0.1", "--port", "0"]);
             }
-            let (process, port) = Process::spawn(cmd, model, stop)?;
+            let (process, port) = Process::spawn(cmd, model, stop, verify_owned)?;
             host.port = port;
             host.process = Some(Mutex::new(process));
         }

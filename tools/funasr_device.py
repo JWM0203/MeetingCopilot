@@ -2,21 +2,37 @@
 from pathlib import Path
 
 
-def model_source(repo, fallback, required, *, offline, snapshot):
-    """Keep first run downloads, but don't block a complete local model on a Hub check.
+def model_source(repo, fallback, required, *, offline, snapshot,
+                 mirror=None, mirror_revision=None):
+    """Use a previously verified native mirror, otherwise ModelScope cache.
 
-    ModelScope can return a nonempty directory for a partial download. Check
-    the weights, tokenizer and configuration before handing a path to FunASR.
+    The optional native-owned mirror exists only after explicit user choice
+    and full verification of the pinned checkpoint SHA-256 values. Prefer
+    these verified bytes when present, so a corrupt primary cache does not
+    mask a newly installed mirror. Manual launches that omit it retain their
+    existing ModelScope behavior.
     """
+    if mirror and mirror_revision:
+        root = Path(mirror)
+        try:
+            if ((root / ".mc-verified-revision").read_text(encoding="ascii").strip() == mirror_revision
+                    and all((root / name).is_file() and (root / name).stat().st_size > 0
+                            for name in required)):
+                return str(root)
+        except (OSError, UnicodeError):
+            pass
+
+    source_error = None
     try:
         root = Path(snapshot(repo, revision="master", local_files_only=True))
         if all((root / name).is_file() and (root / name).stat().st_size > 0 for name in required):
             return str(root)
-    except Exception:
-        # Different ModelScope versions raise different cache-miss exceptions.
-        if offline:
-            raise
+    except Exception as error:
+        source_error = error
+
     if offline:
+        if source_error is not None:
+            raise source_error
         raise FileNotFoundError("Incomplete cached ASR checkpoint")
     return fallback
 

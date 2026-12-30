@@ -26,7 +26,7 @@ jobs:
             cpu: x86_64
             arch: x64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 100
     env:
       MC_MAC_ARCH: ${{ matrix.cpu }}
       ARCH: ${{ matrix.arch }}
@@ -89,6 +89,12 @@ jobs:
           image="dist/$(basename "${archive[0]}" .zip).dmg"
           python3 native/macos/package_dmg.py "$RUNNER_TEMP/extracted/MeetingCopilot.app" \
             "$image" "$RUNNER_TEMP/Applications/MeetingCopilot.app" "$ARCH"
+          if [[ "$GITHUB_REF_NAME" == codex/release-native-integration-0.3.2 ]]; then
+            [[ "$(basename "${archive[0]}")" == "MeetingCopilot-Native-0.3.2-macos-$ARCH.zip" ]]
+            [[ "$(basename "$image")" == "MeetingCopilot-Native-0.3.2-macos-$ARCH.dmg" ]]
+            /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$RUNNER_TEMP/Applications/MeetingCopilot.app/Contents/Info.plist" | grep -Fx 0.3.2
+            /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$RUNNER_TEMP/Applications/MeetingCopilot.app/Contents/Info.plist" | grep -Fx 0.3.2
+          fi
       - name: Launch the installed app without permissions or network
         shell: bash
         env:
@@ -114,6 +120,38 @@ jobs:
           print(f"Verified {count} frames from the packaged app.")
           PY
           (cd dist && shasum -a 256 *.zip *.dmg)
+      - name: Test local installer cache guards without network
+        if: ${{ !inputs.release_tag }}
+        shell: bash
+        run: |
+          python3 -B native/src/asr/test_prefetch.py
+          python3 -B -m unittest discover -s test -p test_funasr_device.py
+          python3 -m pip --disable-pip-version-check --no-input install --only-binary=:all: --target "$RUNNER_TEMP/mc-sidecar-qa" 'numpy==2.4.6'
+          PYTHONPATH="$RUNNER_TEMP/mc-sidecar-qa" python3 -B test/test_funasr_sidecar_boot.py
+      - name: Explicitly requested branch cold-install and offline local ASR gate
+        if: github.ref_name == 'codex/release-native-local-asr' && contains(github.event.head_commit.message, '[mac-cold-asr]')
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MC_NATIVE_HOME="$RUNNER_TEMP/mc-local-asr-clean"
+          export HF_HOME="$MC_NATIVE_HOME/hf-cache"
+          export MODELSCOPE_CACHE="$MC_NATIVE_HOME/ms-cache"
+          exe="$RUNNER_TEMP/Applications/MeetingCopilot.app/Contents/MacOS/MeetingCopilot"
+          trap 'tail -100 "$MC_NATIVE_HOME/asr-runtime-v1/logs/last-install.log" || true' EXIT
+          if [[ "$MC_MAC_ARCH" == arm64 ]]; then
+            model=paraformer-zh-streaming
+            group=funasr
+          else
+            model=whisper
+            group=whisper
+          fi
+          "$exe" --install-local-asr-test "$model" --allow-downloads --cpu-only
+          receipt=( "$MC_NATIVE_HOME/asr-runtime-v1/ready/$model/"*.json )
+          generation=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "${receipt[0]}")
+          py="$MC_NATIVE_HOME/asr-runtime-v1/$group/$generation/python/bin/python3"
+          test -x "$py"
+          MC_ASR_OFFLINE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$exe" --verify-local-asr "$model" "$py"
       - uses: actions/upload-artifact@v4
         with:
           name: native-macos-${{ matrix.arch }}
