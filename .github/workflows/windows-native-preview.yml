@@ -59,3 +59,11 @@ jobs:
             ${{ runner.temp }}/mc-feature-frames/50.png
             ${{ runner.temp }}/mc-feature-frames/51.png
           if-no-files-found: error
+      - name: Preserve native launch diagnostics even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeetingCopilot-Native-Windows-launch-diagnostics
+          path: ${{ runner.temp }}/mc-feature-frames/
+          if-no-files-found: ignore
+          retention-days: 7

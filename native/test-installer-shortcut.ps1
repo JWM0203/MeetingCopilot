@@ -81,22 +81,62 @@ if ((Get-Content -LiteralPath $sentinel) -ne 'kept') { throw 'Reinstall lost an 
 Write-Output 'Reinstall: missing desktop link and logo restored, Start menu icon repaired, unrelated file retained.'
 
 # Exercise the installed native binary itself with only a fictional meeting.
+# Preserve launch stderr; if it fails, try the checksum-pinned public stable
+# portable on the same runner to distinguish a runner graphics limitation.
 $frames = Join-Path $env:RUNNER_TEMP 'mc-feature-frames'
 $null = New-Item -ItemType Directory -Path $frames
-$demo = Start-Process -FilePath $bin -ArgumentList ('--demo --record "' + $frames + '"') -PassThru
-if (-not $demo.WaitForExit(120000)) { $demo.Kill(); throw 'Installed demo timed out.' }
-if ($demo.ExitCode -ne 0) { throw "Installed demo failed: $($demo.ExitCode)" }
-foreach ($index in 0..51) {
-    $frame = Join-Path $frames ('{0:00}.png' -f $index)
-    $bytes = [IO.File]::ReadAllBytes($frame)
-    if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes[0..7]) -ne '89504E470D0A1A0A') {
-        throw "Invalid installed demo frame $index"
+function Invoke-Demo([string]$exe, [string]$dir, [string]$label) {
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $stdout = Join-Path $frames "$label-stdout.log"
+    $stderr = Join-Path $frames "$label-stderr.log"
+    $demo = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -ArgumentList ('--demo --record "' + $dir + '"') -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if (-not $demo.WaitForExit(120000)) {
+        $demo.Kill()
+        $demo.WaitForExit()
+        throw "$label demo timed out."
+    }
+    Write-Host "$label demo exit code: $($demo.ExitCode)"
+    foreach ($log in @($stdout, $stderr)) {
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
+    }
+    return $demo.ExitCode
+}
+$demoError = $null
+try {
+    $exit = Invoke-Demo $bin $frames 'candidate'
+    if ($exit -ne 0) { throw "Installed demo failed: $exit" }
+    foreach ($index in 0..51) {
+        $frame = Join-Path $frames ('{0:00}.png' -f $index)
+        $bytes = [IO.File]::ReadAllBytes($frame)
+        if ($bytes.Length -lt 24 -or [Convert]::ToHexString($bytes[0..7]) -ne '89504E470D0A1A0A') {
+            throw "Invalid installed demo frame $index"
+        }
+    }
+    if ((Get-FileHash (Join-Path $frames '49.png')).Hash -eq (Get-FileHash (Join-Path $frames '50.png')).Hash) {
+        throw 'Support dialog transition not rendered.'
+    }
+    Write-Output 'Installed executable rendered 52 fictional demo frames.'
+} catch {
+    $demoError = $_.Exception.Message
+    Write-Warning $demoError
+    try {
+        $baselineZip = Join-Path $env:RUNNER_TEMP 'mc-public-stable.zip'
+        $baselineDir = Join-Path $env:RUNNER_TEMP 'mc-public-stable'
+        $baselineFrames = Join-Path $frames 'baseline'
+        Invoke-WebRequest -Uri 'https://github.com/JWM0203/MeetingCopilot/releases/download/native-v0.3.0/MeetingCopilot-Native-0.3.0-win-x64.zip' -OutFile $baselineZip
+        $expected = 'e4ebb81e69d55f71525ec93aa4cd2dcb4a11b46801dd84467c087a042aad9e1d'
+        if ((Get-FileHash -LiteralPath $baselineZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Public baseline checksum changed; do not execute.'
+        }
+        Expand-Archive -LiteralPath $baselineZip -DestinationPath $baselineDir
+        $baselineExit = Invoke-Demo (Join-Path $baselineDir 'MeetingCopilot.exe') $baselineFrames 'baseline'
+        $baselineCount = @(Get-ChildItem -LiteralPath $baselineFrames -Filter '*.png').Count
+        Write-Output "Public stable baseline: exit=$baselineExit; frames=$baselineCount"
+    } catch {
+        Write-Warning "Baseline unavailable: $($_.Exception.Message)"
     }
 }
-if ((Get-FileHash (Join-Path $frames '49.png')).Hash -eq (Get-FileHash (Join-Path $frames '50.png')).Hash) {
-    throw 'Support dialog transition not rendered.'
-}
-Write-Output 'Installed executable rendered 52 fictional demo frames.'
+
 Invoke-Setup $uninstaller 'Uninstall'
 for ($i = 0; $i -lt 80 -and (Test-Path -LiteralPath $uninstaller); $i++) {
     Start-Sleep -Milliseconds 150
@@ -111,3 +151,5 @@ Remove-Item -LiteralPath $legacyDesktop
 Remove-Item -LiteralPath $sentinel
 Remove-Item -LiteralPath $installed
 Write-Output 'Uninstall: managed shortcuts and registration removed; unrelated file and legacy link retained.'
+
+if ($demoError) { throw "Native launch acceptance remains unverified: $demoError" }
