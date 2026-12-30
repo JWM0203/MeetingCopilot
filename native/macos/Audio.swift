@@ -70,7 +70,7 @@ final class SystemInput {
         // The integration runner must never see other processes, even on failure.
         guard let desc=fixtureTap(uid) else{return false}
         #else
-        let desc=CATapDescription(excludingProcesses:[],deviceUID:uid,stream:0)
+        guard let desc=MCMakeDeviceTap(uid) else{return false}
         #endif
         desc.name="MeetingCopilot"
         desc.isPrivate=true

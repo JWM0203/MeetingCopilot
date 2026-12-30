@@ -1,0 +1,15 @@
+workflows:
+  sonoma-compat:
+    name: MeetingCopilot Sonoma ARM64 compatibility
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: "16.0"
+    scripts:
+      - name: Compare verified release and candidate bridge on Sonoma
+        script: bash native/tests/macos/sonoma_compat.sh
+    artifacts:
+      - sonoma-compat-results/**/result.json
+      - sonoma-compat-results/**/launch.log
+      - sonoma-compat-results/*.txt
+      - sonoma-compat-results/*.log
